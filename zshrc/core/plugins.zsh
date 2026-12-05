@@ -20,7 +20,7 @@ function _dotfiles_complete_without_list() {
     return $complete_status
 }
 
-# Accepts the autosuggestion only when completion cannot change the line.
+# Keeps the completion only when it adds text that the autosuggestion also contains.
 function _dotfiles_tab_complete_or_accept() {
     if [[ -z "$POSTDISPLAY" ]]; then
         zle fzf-tab-complete
@@ -28,8 +28,13 @@ function _dotfiles_tab_complete_or_accept() {
     fi
 
     local buffer_before=$BUFFER
+    local cursor_before=$CURSOR
+    local suggestion=$POSTDISPLAY
     zle _dotfiles_complete_without_list
-    if [[ "$BUFFER" == "$buffer_before" ]]; then
+    if [[ "$BUFFER" == "$buffer_before" || "$buffer_before$suggestion" != "$BUFFER"* ]]; then
+        BUFFER=$buffer_before
+        CURSOR=$cursor_before
+        POSTDISPLAY=$suggestion
         zle autosuggest-accept
         return
     fi

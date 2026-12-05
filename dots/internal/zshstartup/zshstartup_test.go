@@ -175,6 +175,85 @@ print -r -- "zinit deferred loaders work with noglob"
 	}
 }
 
+func TestTabWidgetChoosesCompletionOrSuggestion(t *testing.T) {
+	repoRoot := repositoryRoot(t)
+	scriptPath := filepath.Join(t.TempDir(), "tab-widget.zsh")
+	script := `
+function zle() {
+    case $1 in
+        _dotfiles_complete_without_list) BUFFER=$FAKE_COMPLETION ;;
+        autosuggest-accept) BUFFER+=$POSTDISPLAY; POSTDISPLAY= ;;
+        fzf-tab-complete) BUFFER=fzf-tab-complete ;;
+    esac
+}
+
+source "$DOTDOTFILES/zshrc/core/plugins.zsh"
+BUFFER=$TYPED_LINE
+CURSOR=${#BUFFER}
+POSTDISPLAY=$SUGGESTION
+_dotfiles_tab_complete_or_accept
+print -rn -- "$BUFFER"
+`
+	if err := os.WriteFile(scriptPath, []byte(script), 0o755); err != nil {
+		t.Fatalf("writing tab widget script: %v", err)
+	}
+
+	cases := []struct {
+		name       string
+		typedLine  string
+		suggestion string
+		completion string
+		expected   string
+	}{
+		{
+			name:       "completion diverges from suggestion",
+			typedLine:  "clyde co",
+			suggestion: "nversation export --chat",
+			completion: "clyde config/",
+			expected:   "clyde conversation export --chat",
+		},
+		{
+			name:       "completion agrees with suggestion",
+			typedLine:  "git chec",
+			suggestion: "kout main",
+			completion: "git checkout ",
+			expected:   "git checkout ",
+		},
+		{
+			name:       "completion adds nothing",
+			typedLine:  "ssh ",
+			suggestion: "root@10.230.0.254",
+			completion: "ssh ",
+			expected:   "ssh root@10.230.0.254",
+		},
+		{
+			name:      "no suggestion",
+			typedLine: "ls con",
+			expected:  "fzf-tab-complete",
+		},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			cmd := exec.Command("zsh", "-f", scriptPath)
+			cmd.Env = append(
+				os.Environ(),
+				"DOTDOTFILES="+repoRoot,
+				"TYPED_LINE="+testCase.typedLine,
+				"SUGGESTION="+testCase.suggestion,
+				"FAKE_COMPLETION="+testCase.completion,
+			)
+			output, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("running tab widget script: %v\n%s", err, output)
+			}
+			if string(output) != testCase.expected {
+				t.Fatalf("line after Tab = %q, expected %q", output, testCase.expected)
+			}
+		})
+	}
+}
+
 func TestZshenvDisablesLogBuiltin(t *testing.T) {
 	repoRoot := repositoryRoot(t)
 	homeDirectory := t.TempDir()
