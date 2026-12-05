@@ -54,17 +54,6 @@ function _dotfiles_mirror_gh_token() {
     fi
 }
 
-function _dotfiles_load_gh_token_and_mirror() {
-    _dotfiles_load_gh_token
-    _dotfiles_mirror_gh_token
-}
-
 _dotfiles_load_secrets
+_dotfiles_load_gh_token
 _dotfiles_mirror_gh_token
-# `gh auth token` costs about 50ms, over the 20ms zshrc budget. Interactive
-# shells defer it from incl.zsh once zsh-defer is loaded. Other shells stop
-# before the plugins load and need the token for their first command, so they
-# look it up now.
-if ((! DOTFILES_INTERACTIVE)); then
-    _dotfiles_load_gh_token_and_mirror
-fi

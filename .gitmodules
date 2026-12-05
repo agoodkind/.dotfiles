@@ -2,7 +2,3 @@
 	path = lib/zinit
 	url = https://github.com/zdharma-continuum/zinit.git
 	branch = main
-[submodule "lib/zsh-defer"]
-	path = lib/zsh-defer
-	url = https://github.com/romkatv/zsh-defer.git
-	branch = master

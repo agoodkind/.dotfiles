@@ -22,7 +22,6 @@ func Recompile(ctx context.Context, dotfiles string, dispatchLogger *telemetry.L
 	dirs := []string{
 		filepath.Join(dotfiles, "zshrc"),
 		filepath.Join(dotfiles, "lib", "zinit"),
-		filepath.Join(dotfiles, "lib", "zsh-defer"),
 		filepath.Join(dotfiles, "home"),
 		filepath.Join(dotfiles, "bin"),
 		filepath.Join(os.Getenv("HOME"), ".local", "share", "zinit", "plugins"),

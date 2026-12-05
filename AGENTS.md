@@ -27,8 +27,8 @@ is handled by the Go-based `dots` binary.
 - **Time-to-interactive-prompt**: target < 40ms
 - The perf tree records timing for every `_source` / `_async` call. Use
 `zsh_perf` or `dots perf` to inspect the latest startup log.
-- **3-tier plugin loading**: zinit turbo → zsh-defer → direct source, chosen
-by latency impact.
+- **3-tier plugin loading**: `plugins.zsh` loads tier 1 on the first keystroke
+and schedules tiers 2 and 3 with `sched` after it.
 - File caching (PATH, prefer aliases, dircolors) keeps startup fast.
 
 ## Background Dispatch
@@ -67,7 +67,7 @@ prevented by the dispatch lock, see Background Dispatch above):
   - Fetch from origin.
   - Compare HEAD to `origin/main` to determine if behind.
   - Stash local changes if needed, fast-forward from `origin/main`, restore the stash and index.
-  - Sync submodules (`lib/zinit`, `lib/zsh-defer`).
+  - Sync the `lib/zinit` submodule.
 3. If new commits were pulled, run `sync.sh --quick --skip-git`.
 4. If no new commits, check if a weekly full update is due (7-day interval).
   Weekly update runs `sync.sh --repair --skip-git`, zinit plugin updates, and
@@ -235,7 +235,7 @@ does not fully replicate a login session.
 ## Rules for Changes
 
 1. **Performance**: Keep `.zshrc` load under 20ms. Profile with `zsh_perf`
-  after changes. Use `_async` or `zsh-defer` for anything that can wait.
+  after changes. Use `_async` for anything that can wait.
 2. **No secrets**: Never commit keys, tokens, or work-specific paths.
   Use `~/.overrides.local` or env vars.
 3. **Test on both platforms** when touching `.zshenv`, Go sync/dispatch logic,

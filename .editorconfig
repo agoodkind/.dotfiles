@@ -46,10 +46,6 @@ indent_style = tab
 max_line_length = 0
 trim_trailing_whitespace = false
 
-[lib/zsh-defer/**]
-max_line_length = 0
-trim_trailing_whitespace = false
-
 [lib/scripts/**]
 max_line_length = 0
 trim_trailing_whitespace = false

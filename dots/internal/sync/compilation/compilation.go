@@ -57,7 +57,6 @@ func CompileZshFiles(ctx context.Context, dotfiles string, logger *telemetry.Log
 	dirs := []string{
 		filepath.Join(dotfiles, "zshrc"),
 		filepath.Join(dotfiles, "lib", "zinit"),
-		filepath.Join(dotfiles, "lib", "zsh-defer"),
 		filepath.Join(dotfiles, "home"),
 		filepath.Join(dotfiles, "bin"),
 	}
