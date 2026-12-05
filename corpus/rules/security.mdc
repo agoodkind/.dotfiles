@@ -10,3 +10,13 @@ always: true
 - Store keys and tokens in environment variables or file references only unless explicitly directed otherwise by the user.
 - Reference sensitive data by variable name or file path in all output
 - Keep secret values out of chat, logs, and displayed output.
+
+**Scope a credential to what it controls. Keep deployment location separate.**
+
+- Application credentials belong to an **app and environment**.
+- Infrastructure credentials belong to a **specific cluster**.
+- State credentials belong to an **OpenTofu workspace**.
+- Shared tooling credentials belong to the **tool or service**.
+- Addresses and connection settings belong in **configuration**.
+
+A deployment selects the credential sets it needs. Moving an app to another host does not rename its application credentials.
