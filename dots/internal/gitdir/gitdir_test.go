@@ -102,19 +102,13 @@ func TestModulesDirPointsAtSharedGitDir(t *testing.T) {
 
 func newTestRepo(t *testing.T) string {
 	t.Helper()
+	// The global git config enables the developer's git hooks.
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	repoRoot := t.TempDir()
 	runGit(t, repoRoot, "init")
-	// The machine's global hooks refuse commits on a protected branch name, so
-	// point this fixture at a hooks directory of its own.
-	hooksDirectory := filepath.Join(repoRoot, ".git", "hooks-disabled")
-	if err := os.MkdirAll(hooksDirectory, 0o755); err != nil {
-		t.Fatalf("creating hooks directory: %v", err)
-	}
-
-	runGit(t, repoRoot, "config", "core.hooksPath", hooksDirectory)
 	runGit(t, repoRoot, "config", "user.name", "Test")
 	runGit(t, repoRoot, "config", "user.email", "test@example.invalid")
-	runGit(t, repoRoot, "config", "commit.gpgsign", "false")
 	if err := os.WriteFile(
 		filepath.Join(repoRoot, "README.md"),
 		[]byte("test\n"),

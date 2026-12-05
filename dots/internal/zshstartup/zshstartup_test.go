@@ -234,23 +234,27 @@ print -rn -- "$BUFFER"
 	}
 
 	for _, testCase := range cases {
-		t.Run(testCase.name, func(t *testing.T) {
-			cmd := exec.Command("zsh", "-f", scriptPath)
-			cmd.Env = append(
-				os.Environ(),
-				"DOTDOTFILES="+repoRoot,
-				"TYPED_LINE="+testCase.typedLine,
-				"SUGGESTION="+testCase.suggestion,
-				"FAKE_COMPLETION="+testCase.completion,
-			)
-			output, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("running tab widget script: %v\n%s", err, output)
-			}
-			if string(output) != testCase.expected {
-				t.Fatalf("line after Tab = %q, expected %q", output, testCase.expected)
-			}
-		})
+		t.Run(
+			testCase.name,
+			func(t *testing.T) {
+				cmd := exec.Command("zsh", "-f", scriptPath)
+				cmd.Env = append(
+					os.Environ(),
+					"DOTDOTFILES="+repoRoot,
+					"TYPED_LINE="+testCase.typedLine,
+					"SUGGESTION="+testCase.suggestion,
+					"FAKE_COMPLETION="+testCase.completion,
+				)
+				output, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("running tab widget script: %v\n%s", err, output)
+				}
+
+				if string(output) != testCase.expected {
+					t.Fatalf("line after Tab = %q, expected %q", output, testCase.expected)
+				}
+			},
+		)
 	}
 }
 

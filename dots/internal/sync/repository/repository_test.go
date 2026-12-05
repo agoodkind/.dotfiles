@@ -12,6 +12,22 @@ import (
 	"goodkind.io/.dotfiles/internal/telemetry"
 )
 
+// TestMain hides the global and system git config from the test repositories.
+// The global config enables the developer's git hooks.
+func TestMain(m *testing.M) {
+	if err := os.Setenv("GIT_CONFIG_GLOBAL", os.DevNull); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+
+	if err := os.Setenv("GIT_CONFIG_NOSYSTEM", "1"); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+
+	os.Exit(m.Run())
+}
+
 func TestUpdateGitRepoSyncRequiresSkipGitForDetachedHead(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not available")
