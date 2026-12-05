@@ -398,14 +398,44 @@ When a cleanup interval changes from one minute to two minutes:
   - **Bad:** “The proposed correction still needs build and hardware tests.”
   - **Good:** “Build the patched kernel and test it on hardware.”
 
-Write for the reader’s visible contextWrite every pull request comment, Slack message, Jira comment, and document for a reader who cannot see this chat.
+## Write for the reader’s visible context
 
-State the scenario, actors, and failure conditions directly in the message before referring to them in later points.Do not assume the reader has an earlier chat turn or a separate thread loaded in memory.Include concrete names, numbers, and error types whenever a later sentence refers back to them.Check every draft by reading it without this conversation: if any noun, example, or counterpoint depends on chat context, copy that context into the draft.ExamplesBad (depends on chat context):
+Write every pull request comment, Slack message, Jira comment, and document for a reader who cannot see this chat.
 
-In that timeout example, request A fails either way, and the next retry caches the permission error for 5 seconds.
-Good (stands on its own):
+- State the scenario, actors, and failure conditions directly in the message before referring to them in later points.
+- Do not assume the reader has an earlier chat turn or a separate thread loaded in memory.
+- Include concrete names, numbers, and error types whenever a later sentence refers back to them.
+- Check every draft by reading it without this conversation: if any noun, example, or counterpoint depends on chat context, copy that context into the draft.
 
-Suppose request A has 2 seconds left in its 30-second timeout when it starts a slow cache refresh, and request B waits on the same refresh. Two seconds later, request A times out and cancels the refresh. Even so, request A fails either way, and only one waiting request starts the next refresh, which caches any failure such as a permission error for 5 seconds.
-Explain what happens and whenAnswer the question in the first sentence. Use one concrete example throughout. Include only the distinctions that affect the answer. Start each bullet with the instruction itself.
+**Examples**
 
-Say what the person does, what happens automatically, and what they see next.Bad example: “The student enters the waitlist flow.”Good example: “In the test app, a student opens a full class and taps Join waitlist. KilnBook saves their place and shows You’re on the waitlist.”State what Product asked for and cite the decision or design. Verify current behavior separately.Bad example: “Students can now join full classes from the booking page.”Good example: “In the Class Waitlists brief, Product asked for a Join waitlist button when a class is full. Today, students using the production app still see Sold out.”Say what already exists and what each change adds. Before claiming one PR must merge first, name the code the other PR needs and explain what would fail without it.Bad example: “The API work has to ship before the button.”Good example: “KilnBook’s API already reports how many seats are left and accepts waitlist signups. PR #42 uses both to add the button. PR #41 adds a count of students waiting. PR #42 can merge first because the button never reads that count.”Name the trigger, the condition the code checks, and the result for each relevant case.Bad example: “KilnBook checks waitlist eligibility.”Good example: “When a student opens a class with waitlists enabled, KilnBook checks how many seats are left. With zero seats, it shows Join waitlist. With seats available, it shows Book a seat.”State the environment and any flag or version that changes the conclusion. Report the value you verified and label assumptions about what happens later. Say merged, deployed, or enabled when “shipped” could mean more than one.Bad example: “Waitlists shipped yesterday.”Good example: “PR #42 merged yesterday, and production is running that version. At 9 AM, QA had waitlists enabled and production had them disabled. If the production flag stays off, students will still see Sold out after PR #41 merges.”Check assumptions before recommending an action or declaring a blocker. Inspect the workflow to see what runs automatically and what requires a person. Check the run for the specific change before claiming it finished.Bad example: “Both PRs merged. Ask Infrastructure to apply Terraform, then ask the booking team to deploy.”Good example: “Merging an infrastructure PR automatically starts Terraform apply. Merging a service PR automatically starts deployment. The apply for KilnBook’s waitlist table succeeded at 9:04 AM, and the booking service deployment finished at 9:08 AM.”
+**Bad** (depends on chat context):
+
+> In that timeout example, request A fails either way, and the next retry caches the permission error for 5 seconds.
+
+**Good** (stands on its own):
+
+> Suppose request A has 2 seconds left in its 30-second timeout when it starts a slow cache refresh, and request B waits on the same refresh. Two seconds later, request A times out and cancels the refresh. Even so, request A fails either way, and only one waiting request starts the next refresh, which caches any failure such as a permission error for 5 seconds.
+
+## Explain what happens and when
+
+Answer the question in the first sentence. Use one concrete example throughout. Include only the distinctions that affect the answer. Start each bullet with the instruction itself.
+
+1. Say what the person does, what happens automatically, and what they see next.
+   - Bad example: “The student enters the waitlist flow.”
+   - Good example: “In the test app, a student opens a full class and taps **Join waitlist**. KilnBook saves their place and shows **You’re on the waitlist**.”
+2. State what Product asked for and cite the decision or design. Verify current behavior separately.
+   - Bad example: “Students can now join full classes from the booking page.”
+   - Good example: “In the *Class Waitlists* brief, Product asked for a **Join waitlist** button when a class is full. Today, students using the production app still see **Sold out**.”
+3. Say what already exists and what each change adds. Before claiming one PR must merge first, name the code the other PR needs and explain what would fail without it.
+   - Bad example: “The API work has to ship before the button.”
+   - Good example: “KilnBook’s API already reports how many seats are left and accepts waitlist signups. PR #42 uses both to add the button. PR #41 adds a count of students waiting. PR #42 can merge first because the button never reads that count.”
+4. Name the trigger, the condition the code checks, and the result for each relevant case.
+   - Bad example: “KilnBook checks waitlist eligibility.”
+   - Good example: “When a student opens a class with waitlists enabled, KilnBook checks how many seats are left. With zero seats, it shows **Join waitlist**. With seats available, it shows **Book a seat**.”
+5. State the environment and any flag or version that changes the conclusion. Report the value you verified and label assumptions about what happens later. Say *merged*, *deployed*, or *enabled* when “shipped” could mean more than one.
+   - Bad example: “Waitlists shipped yesterday.”
+   - Good example: “PR #42 merged yesterday, and production is running that version. At 9 AM, QA had waitlists enabled and production had them disabled. If the production flag stays off, students will still see **Sold out** after PR #41 merges.”
+6. Check assumptions before recommending an action or declaring a blocker. Inspect the workflow to see what runs automatically and what requires a person. Check the run for the specific change before claiming it finished.
+   - Bad example: “Both PRs merged. Ask Infrastructure to apply Terraform, then ask the booking team to deploy.”
+   - Good example: “Merging an infrastructure PR automatically starts Terraform apply. Merging a service PR automatically starts deployment. The apply for KilnBook’s waitlist table succeeded at 9:04 AM, and the booking service deployment finished at 9:08 AM.”
