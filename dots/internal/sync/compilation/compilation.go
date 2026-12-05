@@ -17,6 +17,7 @@ import (
 	"goodkind.io/.dotfiles/internal/prefercache"
 	"goodkind.io/.dotfiles/internal/runner"
 	"goodkind.io/.dotfiles/internal/telemetry"
+	"goodkind.io/.dotfiles/internal/util"
 )
 
 const (
@@ -56,7 +57,7 @@ func HasGeneratedMarker(content string) bool {
 func CompileZshFiles(ctx context.Context, dotfiles string, logger *telemetry.Logger) error {
 	dirs := []string{
 		filepath.Join(dotfiles, "zshrc"),
-		filepath.Join(dotfiles, "lib", "zinit"),
+		util.ZinitDir(),
 		filepath.Join(dotfiles, "home"),
 		filepath.Join(dotfiles, "bin"),
 	}

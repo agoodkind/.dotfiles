@@ -48,6 +48,27 @@ function _zsh_autosuggest_bind_widgets() { :; }
 		},
 	}
 
+	zinitDirectory := filepath.Join(homeDirectory, ".local", "share", "zinit", "zinit.git")
+	if err := os.MkdirAll(zinitDirectory, 0o755); err != nil {
+		t.Fatalf("creating fake zinit directory: %v", err)
+	}
+
+	fakeZinit := `typeset -gA ZINIT
+function zinit() {
+    if [[ $1 != light ]]; then
+        return 1
+    fi
+    local plugin_files=("$HOME/.local/share/zinit/plugins/${2//\//---}"/*.plugin.zsh)
+    source "${plugin_files[1]}"
+}
+function zicompinit() { :; }
+function zicdreplay() { :; }
+`
+	zinitScriptPath := filepath.Join(zinitDirectory, "zinit.zsh")
+	if err := os.WriteFile(zinitScriptPath, []byte(fakeZinit), 0o644); err != nil {
+		t.Fatalf("writing fake zinit: %v", err)
+	}
+
 	for _, plugin := range plugins {
 		pluginDirectory := filepath.Join(pluginsDirectory, plugin.directory)
 		if err := os.MkdirAll(pluginDirectory, 0o755); err != nil {
@@ -164,6 +185,7 @@ print -r -- "zinit deferred loaders work with noglob"
 		"LS_COLORS=",
 		"PATH="+binDirectory+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"TERM=xterm-256color",
+		"XDG_DATA_HOME=",
 	)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -332,11 +354,8 @@ func repositoryRoot(t *testing.T) string {
 
 	for {
 		pluginsPath := filepath.Join(directory, "zshrc", "core", "plugins.zsh")
-		zinitPath := filepath.Join(directory, "lib", "zinit", "zinit.zsh")
 		if _, err := os.Stat(pluginsPath); err == nil {
-			if _, err := os.Stat(zinitPath); err == nil {
-				return directory
-			}
+			return directory
 		}
 
 		parent := filepath.Dir(directory)

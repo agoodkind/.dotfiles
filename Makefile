@@ -21,7 +21,6 @@ lint-staged:
 	files=""; \
 	for f in $$staged; do \
 		case $$f in \
-			lib/zinit/*) ;; \
 			*.sh|*.bash|*.zsh) files="$$files $$f" ;; \
 		esac; \
 	done; \
@@ -43,7 +42,6 @@ fix-staged:
 	files=""; \
 	for f in $$staged; do \
 		case $$f in \
-			lib/zinit/*) ;; \
 			*.sh|*.bash|*.zsh) files="$$files $$f" ;; \
 		esac; \
 	done; \
@@ -72,7 +70,6 @@ fmt-staged:
 	files=""; \
 	for f in $$staged; do \
 		case $$f in \
-			lib/zinit/*) ;; \
 			*.sh|*.bash|*.zsh) files="$$files $$f" ;; \
 		esac; \
 	done; \

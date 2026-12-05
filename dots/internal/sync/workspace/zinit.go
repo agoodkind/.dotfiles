@@ -1,9 +1,12 @@
 package workspace
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -13,7 +16,9 @@ import (
 	"goodkind.io/.dotfiles/internal/cmdexec"
 	"goodkind.io/.dotfiles/internal/runner"
 	"goodkind.io/.dotfiles/internal/sync/common"
+	"goodkind.io/.dotfiles/internal/sync/tools"
 	"goodkind.io/.dotfiles/internal/telemetry"
+	"goodkind.io/.dotfiles/internal/util"
 )
 
 var (
@@ -74,10 +79,6 @@ func CleanupZinitCompletions(ctx context.Context, logger *telemetry.Logger) erro
 const zinitUpdateScript = `
 source "$1"
 
-zinit self-update
-self_update_rc=$?
-printf "[zinit-self-update-exit: %d]\n" "$self_update_rc"
-
 zsh -c 'source "$1"; zinit update --all --quiet' zsh "$1"
 update_rc=$?
 printf "[zinit-update-exit: %d]\n" "$update_rc"
@@ -89,7 +90,7 @@ printf "[zinit-compile-exit: %d]\n" "$compile_rc"
 plugins_dir="${ZINIT[PLUGINS_DIR]:-$HOME/.local/share/zinit/plugins}"
 printf "[zinit-plugins-dir: %s]\n" "$plugins_dir"
 
-(( self_update_rc == 0 && compile_rc == 0 ))
+(( compile_rc == 0 ))
 `
 
 func zinitMarkerValue(output string, marker string) (string, bool) {
@@ -283,26 +284,23 @@ func closeRootWithWarning(root *os.Root, pluginDir string) {
 	}
 }
 
-// UpdateZinitPlugins runs zinit self-update and updates all zinit plugins.
+// UpdateZinitPlugins updates and compiles all zinit plugins.
 //
 // Sync runs the embedded update script in zsh, then verifies plugin git state.
+// InstallZinit must run first because the script sources the installed zinit.
 //
 // Example:
 //
-//	if err := UpdateZinitPlugins(ctx, dotfiles, logger); err != nil {
+//	if err := UpdateZinitPlugins(ctx, logger); err != nil {
 //		return err
 //	}
-func UpdateZinitPlugins(ctx context.Context, dotfiles string, logger *telemetry.Logger) error {
+func UpdateZinitPlugins(ctx context.Context, logger *telemetry.Logger) error {
 	if !runner.HasCommand("zsh") {
 		return errZshUnavailable
 	}
 
-	zinitPath := filepath.Join(dotfiles, "lib", "zinit", "zinit.zsh")
+	zinitPath := filepath.Join(util.ZinitDir(), "zinit.zsh")
 	if _, err := os.Stat(zinitPath); err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-
 		slog.WarnContext(ctx, "workspace: checking zinit.zsh", "err", err)
 
 		return fmt.Errorf("checking zinit.zsh: %w", err)
@@ -339,4 +337,246 @@ func UpdateZinitPlugins(ctx context.Context, dotfiles string, logger *telemetry.
 	}
 
 	return nil
+}
+
+const (
+	zinitRepo           = "zdharma-continuum/zinit"
+	zinitTagFileName    = ".dots-release-tag"
+	zinitMaxFileBytes   = 64 * 1024 * 1024
+	zinitScriptFileName = "zinit.zsh"
+)
+
+var (
+	errZinitArchiveMissingScript    = errors.New("zinit archive does not contain zinit.zsh")
+	errZinitArchiveUnsafePath       = errors.New("zinit archive entry escapes the install folder")
+	errZinitArchiveUnsupportedEntry = errors.New(
+		"zinit archive entry is not a regular file or folder",
+	)
+	errZinitArchiveFileTooLarge = errors.New("zinit archive file exceeds the 64 MiB size limit")
+)
+
+// InstallZinit installs the latest zinit release into util.ZinitDir.
+//
+// Sync calls InstallZinit before it updates zinit plugins. InstallZinit reads
+// the release tag that the previous install recorded and downloads a release
+// only when GitHub reports a different tag. With onlyIfMissing set,
+// InstallZinit returns without a network request when zinit.zsh already exists.
+//
+// Example:
+//
+//	if err := InstallZinit(ctx, false, logger); err != nil {
+//		return err
+//	}
+func InstallZinit(ctx context.Context, onlyIfMissing bool, logger *telemetry.Logger) error {
+	zinitDir := util.ZinitDir()
+	if onlyIfMissing {
+		if _, err := os.Stat(filepath.Join(zinitDir, zinitScriptFileName)); err == nil {
+			return nil
+		}
+	}
+
+	tag, err := tools.LatestReleaseTag(ctx, zinitRepo)
+	if err != nil {
+		slog.WarnContext(ctx, "workspace: looking up zinit release", "err", err)
+
+		return fmt.Errorf("looking up the latest zinit release: %w", err)
+	}
+
+	if installedZinitTag(zinitDir) == tag {
+		common.InfoContextf(ctx, logger, "  zinit %s is up to date", tag)
+
+		return nil
+	}
+
+	archiveURL := "https://github.com/" + zinitRepo + "/archive/refs/tags/" + tag + ".tar.gz"
+	archivePath, err := tools.DownloadToTempFile(ctx, logger, archiveURL)
+	if err != nil {
+		slog.WarnContext(ctx, "workspace: downloading zinit", "tag", tag, "err", err)
+
+		return fmt.Errorf("downloading zinit %s: %w", tag, err)
+	}
+	defer os.Remove(archivePath)
+
+	if err := installZinitArchive(archivePath, zinitDir, tag); err != nil {
+		slog.WarnContext(ctx, "workspace: installing zinit", "tag", tag, "err", err)
+
+		return err
+	}
+
+	common.InfoContextf(ctx, logger, "  installed zinit %s", tag)
+
+	return nil
+}
+
+func installedZinitTag(zinitDir string) string {
+	content, err := os.ReadFile(filepath.Join(zinitDir, zinitTagFileName))
+	if err != nil {
+		return ""
+	}
+
+	return strings.TrimSpace(string(content))
+}
+
+// installZinitArchive unpacks a GitHub source archive into a new folder beside
+// zinitDir and then renames that folder to zinitDir. A failed unpack leaves the
+// previous install in place.
+func installZinitArchive(archivePath string, zinitDir string, tag string) error {
+	slog.Info("workspace: unpacking zinit release", "tag", tag, "destination", zinitDir)
+	parentDir := filepath.Dir(zinitDir)
+	if err := os.MkdirAll(parentDir, 0o755); err != nil {
+		return zinitInstallError("creating", parentDir, err)
+	}
+
+	stagingDir, err := os.MkdirTemp(parentDir, "zinit-install-*")
+	if err != nil {
+		return zinitInstallError("creating a staging folder in", parentDir, err)
+	}
+	defer os.RemoveAll(stagingDir)
+
+	if err := extractSourceArchive(archivePath, stagingDir); err != nil {
+		return err
+	}
+
+	if _, err := os.Stat(filepath.Join(stagingDir, zinitScriptFileName)); err != nil {
+		return errZinitArchiveMissingScript
+	}
+
+	tagPath := filepath.Join(stagingDir, zinitTagFileName)
+	if err := os.WriteFile(tagPath, []byte(tag+"\n"), 0o600); err != nil {
+		return zinitInstallError("writing", tagPath, err)
+	}
+
+	return replaceFolder(stagingDir, zinitDir)
+}
+
+func replaceFolder(newDir string, targetDir string) error {
+	slog.Info("workspace: replacing zinit install", "destination", targetDir)
+	retiredDir, err := os.MkdirTemp(filepath.Dir(targetDir), "zinit-retired-*")
+	if err != nil {
+		return zinitInstallError("creating a retired folder in", filepath.Dir(targetDir), err)
+	}
+	defer os.RemoveAll(retiredDir)
+
+	retiredTarget := filepath.Join(retiredDir, filepath.Base(targetDir))
+	if err := os.Rename(targetDir, retiredTarget); err != nil && !os.IsNotExist(err) {
+		return zinitInstallError("moving aside the previous install in", targetDir, err)
+	}
+
+	if err := os.Rename(newDir, targetDir); err != nil {
+		return zinitInstallError("moving the new install into", targetDir, err)
+	}
+
+	return nil
+}
+
+// extractSourceArchive unpacks a .tar.gz into destination without the
+// archive's top folder, which GitHub names after the repository and tag. It
+// writes through [os.Root], which refuses any path outside destination.
+func extractSourceArchive(archivePath string, destination string) error {
+	archiveFile, err := os.Open(filepath.Clean(archivePath))
+	if err != nil {
+		return zinitInstallError("opening", archivePath, err)
+	}
+	defer archiveFile.Close()
+
+	gzipReader, err := gzip.NewReader(archiveFile)
+	if err != nil {
+		return zinitInstallError("reading gzip data in", archivePath, err)
+	}
+	defer gzipReader.Close()
+
+	destinationRoot, err := os.OpenRoot(destination)
+	if err != nil {
+		return zinitInstallError("opening", destination, err)
+	}
+	defer destinationRoot.Close()
+
+	tarReader := tar.NewReader(gzipReader)
+
+	for {
+		header, err := tarReader.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+
+		if err != nil {
+			return zinitInstallError("reading a tar entry in", archivePath, err)
+		}
+
+		if err := extractSourceArchiveEntry(tarReader, header, destinationRoot); err != nil {
+			return err
+		}
+	}
+}
+
+func extractSourceArchiveEntry(
+	tarReader *tar.Reader,
+	header *tar.Header,
+	destinationRoot *os.Root,
+) error {
+	_, relativePath, found := strings.Cut(header.Name, "/")
+	relativePath = strings.TrimSuffix(relativePath, "/")
+	if !found || relativePath == "" {
+		return nil
+	}
+
+	if !filepath.IsLocal(relativePath) {
+		return zinitInstallError("unpacking", header.Name, errZinitArchiveUnsafePath)
+	}
+
+	switch header.Typeflag {
+	case tar.TypeDir:
+		if err := destinationRoot.MkdirAll(relativePath, 0o755); err != nil {
+			return zinitInstallError("creating", relativePath, err)
+		}
+
+		return nil
+	case tar.TypeReg:
+		return writeSourceArchiveFile(tarReader, destinationRoot, relativePath, header)
+	default:
+		return zinitInstallError("unpacking", header.Name, errZinitArchiveUnsupportedEntry)
+	}
+}
+
+func writeSourceArchiveFile(
+	tarReader *tar.Reader,
+	destinationRoot *os.Root,
+	relativePath string,
+	header *tar.Header,
+) error {
+	if err := destinationRoot.MkdirAll(filepath.Dir(relativePath), 0o755); err != nil {
+		return zinitInstallError("creating the folder for", relativePath, err)
+	}
+
+	targetFile, err := destinationRoot.OpenFile(
+		relativePath,
+		os.O_CREATE|os.O_WRONLY|os.O_TRUNC,
+		header.FileInfo().Mode().Perm(),
+	)
+	if err != nil {
+		return zinitInstallError("creating", relativePath, err)
+	}
+
+	written, err := io.Copy(targetFile, io.LimitReader(tarReader, zinitMaxFileBytes))
+	if err == nil && written != header.Size {
+		err = errZinitArchiveFileTooLarge
+	}
+
+	if err != nil {
+		_ = targetFile.Close()
+
+		return zinitInstallError("writing", relativePath, err)
+	}
+
+	if err := targetFile.Close(); err != nil {
+		return zinitInstallError("closing", relativePath, err)
+	}
+
+	return nil
+}
+
+func zinitInstallError(action string, path string, err error) error {
+	slog.Warn("workspace: installing zinit", "action", action, "path", path, "err", err)
+
+	return fmt.Errorf("%s %s: %w", action, path, err)
 }

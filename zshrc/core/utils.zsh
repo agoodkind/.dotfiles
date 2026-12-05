@@ -263,8 +263,6 @@ function repair() {
         config reset --hard origin/main
         config clean -fd
     }
-    (builtin cd "$DOTDOTFILES" &&
-        git submodule update --init --recursive --remote)
     "$DOTDOTFILES/sync.sh" --repair --skip-git "$@"
     reload
 }

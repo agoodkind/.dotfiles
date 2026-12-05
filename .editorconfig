@@ -40,12 +40,3 @@ trim_trailing_whitespace = false
 # Go module files
 [{go.mod,go.sum}]
 indent_style = tab
-
-# Third-party submodules — don't enforce anything
-[lib/zinit/**]
-max_line_length = 0
-trim_trailing_whitespace = false
-
-[lib/scripts/**]
-max_line_length = 0
-trim_trailing_whitespace = false

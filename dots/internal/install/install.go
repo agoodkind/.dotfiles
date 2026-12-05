@@ -703,21 +703,6 @@ func ensureManagedRepository(ctx context.Context) error {
 		return fmt.Errorf("resetting dotfiles repository: %w", err)
 	}
 
-	if err := cmdexec.RunWithLogger(
-		ctx,
-		installLogger,
-		"git",
-		"-C",
-		dotfiles,
-		"submodule",
-		"update",
-		"--init",
-		"--recursive",
-	); err != nil {
-		slog.WarnContext(ctx, "initializing submodules", "err", err)
-		return fmt.Errorf("initializing submodules: %w", err)
-	}
-
 	logTTYLine(ctx, "The dotfiles checkout can now update itself with git.")
 
 	return nil

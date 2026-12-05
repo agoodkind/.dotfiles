@@ -8,7 +8,6 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -439,8 +438,8 @@ const (
 
 func cloneWorkspace(ctx context.Context) error {
 	slog.InfoContext(ctx, "copying workspace to writable path", "dest", smokeRepoDir)
-	// Use cp -rp rather than git clone so submodules are already checked out,
-	// avoiding git fetch calls to GitHub remote URLs which hang inside Docker.
+	// Use cp -rp rather than git clone. A clone would fetch from GitHub remote
+	// URLs, and those fetches hang inside Docker.
 	cmd := exec.CommandContext(ctx, "cp", "-rp", "/workspace", smokeRepoDir)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -456,8 +455,7 @@ func cloneWorkspace(ctx context.Context) error {
 
 	// Fix ownership: cp -rp preserves the original owner (CI runner UID != 0),
 	// which causes git 2.35.2+ to reject the repo as "dubious ownership" when
-	// the container runs as root. Chowning to root eliminates the mismatch for
-	// the entire tree (repo root + submodule dirs) in one step.
+	// the container runs as root. Chowning the tree to root removes the mismatch.
 	if err := runStreamingCommand(ctx, "chown", "-R", "root:root", smokeRepoDir); err != nil {
 		return err
 	}
@@ -488,48 +486,6 @@ func cloneWorkspace(ctx context.Context) error {
 		return err
 	}
 
-	// Redirect each submodule's origin to a local bare counterpart.
-	libDir := filepath.Join(smokeRepoDir, "lib")
-	entries, err := os.ReadDir(libDir)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil // lib/ absent — nothing to redirect
-		}
-
-		slog.ErrorContext(ctx, "reading lib dir", "err", err)
-
-		return fmt.Errorf("reading lib dir: %w", err)
-	}
-
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-
-		smDir := filepath.Join(libDir, entry.Name())
-		if _, statErr := os.Stat(filepath.Join(smDir, ".git")); statErr != nil {
-			continue
-		}
-
-		originDir := filepath.Join("/tmp", "dotfiles-smoke-origin-"+entry.Name()+".git")
-		if err := runStreamingCommand(ctx, "git", "clone", "--bare", smDir, originDir); err != nil {
-			return err
-		}
-
-		if err := runStreamingCommand(
-			ctx,
-			"git",
-			"-C",
-			smDir,
-			"remote",
-			"set-url",
-			"origin",
-			originDir,
-		); err != nil {
-			return err
-		}
-	}
-
 	return nil
 }
 
@@ -541,11 +497,6 @@ func runInsideContainer(ctx context.Context) error {
 
 	if err := cloneWorkspace(ctx); err != nil {
 		return err
-	}
-
-	if err := freshsmoke.AssertSmokeSubmodulesPresent(smokeRepoDir); err != nil {
-		slog.ErrorContext(ctx, "checking smoke submodules", "err", err)
-		return fmt.Errorf("checking smoke submodules: %w", err)
 	}
 
 	if err := freshsmoke.AssertAbsent("rg", "go", "shfmt", "ast-grep"); err != nil {

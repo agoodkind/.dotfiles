@@ -12,7 +12,7 @@ cmd/fresh-linux-bootstrap-smoke/main.go:370:14: do not define dynamic errors, us
 cmd/fresh-linux-bootstrap-smoke/main.go:379:20: Magic number: 5, in <argument> detected (mnd)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
 cmd/fresh-linux-bootstrap-smoke/main.go:386:59: Magic number: 30, in <argument> detected (mnd)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
 cmd/fresh-linux-bootstrap-smoke/main.go:432:1: godoc line is too long (78 > 77) (godoclint)	# golangci-lint:first_added=2026-11-14T07:28:36Z last_seen=2026-11-14T07:31:22Z
-cmd/fresh-linux-bootstrap-smoke/main.go:536:6: Function 'runInsideContainer' is too long (141 > 100) (funlen)	# golangci-lint:first_added=2026-11-14T07:31:22Z last_seen=2026-11-14T07:31:22Z
+cmd/fresh-linux-bootstrap-smoke/main.go:492:6: Function 'runInsideContainer' is too long (136 > 100) (funlen)	# golangci-lint:first_added=2026-11-14T07:31:22Z last_seen=2026-11-14T07:31:22Z
 cmd/fresh-linux-bootstrap-smoke/main.go:698:10: do not define dynamic errors, use wrapped static errors instead: "fmt.Errorf(\"curl/wget and git are required when the smoke is not running as root\")" (err113)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
 cmd/fresh-linux-bootstrap-smoke/main.go:698:10: error-format: fmt.Errorf can be replaced with errors.New (perfsprint)	# golangci-lint:first_added=2026-11-14T07:28:44Z last_seen=2026-11-14T07:31:22Z
 cmd/fresh-macos-bootstrap-smoke/main.go:98:3: return with no blank line before (nlreturn)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
@@ -111,7 +111,6 @@ internal/freshsmoke/freshsmoke.go:104:10: do not define dynamic errors, use wrap
 internal/freshsmoke/freshsmoke.go:223:1: godoc line is too long (78 > 77) (godoclint)	# golangci-lint:first_added=2026-11-14T07:28:36Z last_seen=2026-11-14T07:31:22Z
 internal/freshsmoke/freshsmoke.go:122:4: continue with no blank line before (nlreturn)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
 internal/freshsmoke/freshsmoke.go:304:3: return with no blank line before (nlreturn)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
-internal/freshsmoke/freshsmoke.go:130:10: do not define dynamic errors, use wrapped static errors instead: "fmt.Errorf(\n\t\"fresh smoke requires checked out submodules: %s; run git submodule update --init --recursive before smoke\",\n\tstrings.Join(missing, \", \"),\n)" (err113)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
 internal/freshsmoke/freshsmoke.go:139:1: godoc line is too long (87 > 77) (godoclint)	# golangci-lint:first_added=2026-11-14T07:28:36Z last_seen=2026-11-14T07:31:22Z
 internal/freshsmoke/freshsmoke.go:192:15: do not define dynamic errors, use wrapped static errors instead: "fmt.Errorf(\"file descriptor %d exceeds valid flock range\", rawFD)" (err113)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
 internal/freshsmoke/freshsmoke.go:195:2: variable name 'fd' is too short for the scope of its usage (varnamelen)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
@@ -163,7 +162,7 @@ internal/install/install.go:891:26: G703: Path traversal via taint analysis (gos
 internal/install/install.go:411:18: Magic number: 7, in <condition> detected (mnd)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
 internal/install/install.go:545:9: do not define dynamic errors, use wrapped static errors instead: "fmt.Errorf(\"install lock file descriptor %d exceeds int bounds\", flockFD)" (err113)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
 internal/install/install.go:58:6: Function 'Run' is too long (107 > 100) (funlen)	# golangci-lint:first_added=2026-11-14T07:31:22Z last_seen=2026-11-14T07:31:22Z
-internal/install/install.go:604:6: Function 'ensureManagedRepository' is too long (119 > 100) (funlen)	# golangci-lint:first_added=2026-11-14T07:31:22Z last_seen=2026-11-14T07:31:22Z
+internal/install/install.go:604:6: Function 'ensureManagedRepository' is too long (104 > 100) (funlen)	# golangci-lint:first_added=2026-11-14T07:31:22Z last_seen=2026-11-14T07:31:22Z
 internal/install/install.go:845:3: missing whitespace above this line (too many lines above return) (wsl_v5)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
 internal/install/install.go:806:20: Magic number: 2, in <condition> detected (mnd)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
 internal/install/install.go:884:34: Magic number: 4, in <argument> detected (mnd)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
@@ -322,14 +321,10 @@ internal/sync/platform/toolchain/toolchain.go:272:20: Magic number: 2, in <condi
 internal/sync/platform/toolchain/toolchain_test.go:87:2: return with no blank line before (nlreturn)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
 internal/sync/repository/repository.go:971:3: missing whitespace above this line (too many lines above return) (wsl_v5)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
 internal/sync/repository/repository.go:971:3: return with no blank line before (nlreturn)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
-internal/sync/repository/repository.go:104:6: Function 'runDotfilesUpdate' is too long (130 > 100) (funlen)	# golangci-lint:first_added=2026-11-14T07:31:22Z last_seen=2026-11-14T07:31:22Z
-internal/sync/repository/repository.go:1068:12: do not define dynamic errors, use wrapped static errors instead: "fmt.Errorf(\n\t\"ignored file %s conflicts with recorded path %s in %s\",\n\tignoredPath,\n\ttrackedPath,\n\trepository,\n)" (err113)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
+internal/sync/repository/repository.go:102:6: Function 'runDotfilesUpdate' is too long (110 > 100) (funlen)	# golangci-lint:first_added=2026-11-14T07:31:22Z last_seen=2026-11-14T07:31:22Z
 internal/sync/repository/repository.go:112:14: do not define dynamic errors, use wrapped static errors instead: "fmt.Errorf(\"skip: %s\", reason)" (err113)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
-internal/sync/repository/repository.go:1160:14: do not define dynamic errors, use wrapped static errors instead: "fmt.Errorf(\"submodule %s has no recorded gitlink in %s\", sub, revision)" (err113)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
 internal/sync/repository/repository.go:881:22: G703: Path traversal via taint analysis (gosec)	# golangci-lint:first_added=2026-11-14T07:29:03Z last_seen=2026-11-14T07:31:22Z
 internal/sync/repository/repository.go:1248:3: variable name 'ok' is too short for the scope of its usage (varnamelen)	# golangci-lint:first_added=2026-11-14T07:31:22Z last_seen=2026-11-14T07:31:22Z
-internal/sync/repository/repository.go:1322:14: do not define dynamic errors, use wrapped static errors instead: "fmt.Errorf(\"submodule path %q escapes repository root %s\", subPath, cleanRoot)" (err113)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
-internal/sync/repository/repository.go:1313:14: do not define dynamic errors, use wrapped static errors instead: "fmt.Errorf(\n\t\"submodule path %q must be below repository root %s\",\n\tsubPath,\n\tcleanRoot,\n)" (err113)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
 internal/sync/repository/repository.go:1335:1: godoc line is too long (82 > 77) (godoclint)	# golangci-lint:first_added=2026-11-14T07:28:36Z last_seen=2026-11-14T07:31:22Z
 internal/sync/repository/repository.go:1371:40: Magic number: 2, in <argument> detected (mnd)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
 internal/sync/repository/repository.go:1372:21: Magic number: 2, in <condition> detected (mnd)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
@@ -342,10 +337,6 @@ internal/sync/repository/repository.go:170:15: do not define dynamic errors, use
 internal/sync/repository/repository.go:31:1: The line is 128 characters long, which exceeds the maximum of 120 characters. (lll)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
 internal/sync/repository/repository.go:31:1: godoc line is too long (125 > 77) (godoclint)	# golangci-lint:first_added=2026-11-14T07:28:36Z last_seen=2026-11-14T07:31:22Z
 internal/sync/repository/repository.go:437:5: continue with no blank line before (nlreturn)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
-internal/sync/repository/repository.go:840:6: Function 'checkOneSubmoduleUpdate' is too long (156 > 100) (funlen)	# golangci-lint:first_added=2026-11-14T07:31:22Z last_seen=2026-11-14T07:31:22Z
-internal/sync/repository/repository.go:873:10: do not define dynamic errors, use wrapped static errors instead: "fmt.Errorf(\n\t\"submodule %s has a staged gitlink change that blocks synchronization in %s\",\n\tsub,\n\tdotfiles,\n)" (err113)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
-internal/sync/repository/repository.go:942:10: do not define dynamic errors, use wrapped static errors instead: "fmt.Errorf(\n\t\"submodule %s has local commit %s outside recorded update %s in %s\",\n\tsub,\n\tcurrent,\n\trecorded,\n\tsubAbs,\n)" (err113)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
-internal/sync/repository/repository.go:975:10: do not define dynamic errors, use wrapped static errors instead: "fmt.Errorf(\n\t\"submodule %s has local file changes that block recorded update %s in %s\",\n\tsub,\n\trecorded,\n\tsubAbs,\n)" (err113)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
 internal/sync/sync.go:136:1: The line is 148 characters long, which exceeds the maximum of 120 characters. (lll)	# golangci-lint:first_added=2026-11-14T07:31:22Z last_seen=2026-11-14T07:31:22Z
 internal/sync/sync.go:235:30: G703: Path traversal via taint analysis (gosec)	# golangci-lint:first_added=2026-11-14T07:29:03Z last_seen=2026-11-14T07:31:22Z
 internal/sync/sync.go:85:4: return with no blank line before (nlreturn)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z

@@ -85,7 +85,12 @@ function _load_tier1() {
 
     _ready_mark 1 "tier 1" "zle-line-init"
 
-    source "$DOTDOTFILES/lib/zinit/zinit.zsh"
+    local zinit_script="${XDG_DATA_HOME:-$HOME/.local/share}/zinit/zinit.git/zinit.zsh"
+    if [[ ! -f $zinit_script ]]; then
+        print -u2 "plugins.zsh: $zinit_script is missing. Run dots sync to install zinit."
+        return 1
+    fi
+    source "$zinit_script"
     ZINIT[AUTO_UPDATE_DAYS]=365
     autoload -Uz _zinit
     if ((${+_comps} != 0)); then

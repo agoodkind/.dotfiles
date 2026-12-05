@@ -526,6 +526,23 @@ func fetchLatestRelease(ctx context.Context, repo string) (githubRelease, error)
 	return rel, nil
 }
 
+// LatestReleaseTag returns the tag name of the latest GitHub release of repo.
+//
+// The zinit installer compares this tag with the installed tag before it
+// downloads a release.
+//
+// Example:
+//
+//	tag, err := tools.LatestReleaseTag(ctx, "zdharma-continuum/zinit")
+func LatestReleaseTag(ctx context.Context, repo string) (string, error) {
+	release, err := fetchLatestRelease(ctx, repo)
+	if err != nil {
+		return "", err
+	}
+
+	return release.TagName, nil
+}
+
 func getLatestGitHubVersion(ctx context.Context, repo string) (string, error) {
 	release, err := fetchLatestRelease(ctx, repo)
 	if err != nil {

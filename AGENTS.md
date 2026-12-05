@@ -62,28 +62,28 @@ The `updater` worker runs in the background on every login (concurrency is
 prevented by the dispatch lock, see Background Dispatch above):
 
 1. Check internet connectivity.
-2. Update the repo:
+2. Install zinit if `zinit.zsh` is missing.
+3. Update the repo:
   - Check git health (detached HEAD, rebase in progress, etc.).
   - Fetch from origin.
   - Compare HEAD to `origin/main` to determine if behind.
   - Stash local changes if needed, fast-forward from `origin/main`, restore the stash and index.
-  - Sync the `lib/zinit` submodule.
-3. If new commits were pulled, run `sync.sh --quick --skip-git`.
-4. If no new commits, check if a weekly full update is due (7-day interval).
+4. If new commits were pulled, run `sync.sh --quick --skip-git`.
+5. If no new commits, check if a weekly full update is due (7-day interval).
   Weekly update runs `sync.sh --repair --skip-git`, zinit plugin updates, and
    brew/apt upgrade.
 
-## Submodule Sync
+## zinit
 
-Local synchronization checks out the submodule revisions recorded in the parent commit.
-Run `git submodule status` for the current list.
+The repository does not store zinit. Sync downloads the latest
+`zdharma-continuum/zinit` GitHub release into
+`${XDG_DATA_HOME:-$HOME/.local/share}/zinit/zinit.git`, and `plugins.zsh` sources
+`zinit.zsh` from that folder.
 
-The scheduled GitHub Action updates upstream revisions in a disposable checkout
-and creates a signed pull request. Local synchronization creates no pointer commits.
-
-The Go sync implementation checks local submodule work before changing revisions.
-It fetches missing recorded commits and initializes missing submodules.
-It reports an error when an update would replace local work.
+A full sync compares the installed release tag with the latest release and
+replaces the folder when GitHub reports a different tag. A quick sync installs
+zinit only when `zinit.zsh` is missing. zinit downloads and updates its plugins
+in `~/.local/share/zinit/plugins` on its own.
 
 ## Notification System
 
@@ -238,15 +238,13 @@ does not fully replicate a login session.
   after changes. Use `_async` for anything that can wait.
 2. **No secrets**: Never commit keys, tokens, or work-specific paths.
   Use `~/.overrides.local` or env vars.
-3. **Test on both platforms** when touching `.zshenv`, Go sync/dispatch logic,
-  or submodule logic. Use platform guards for macOS/Linux-specific code.
+3. **Test on both platforms** after changing `.zshenv` or Go sync/dispatch logic.
+  Use platform guards for macOS/Linux-specific code.
 4. **Logging**: Route new background work through the existing Go telemetry
   logger and notification flow. Do not reintroduce bespoke shell log helpers.
 5. **Notifications**: Use `dotfiles_notify` to surface messages at next login.
   Always pass the log file path (or rely on `$DOTFILES_LOG` fallback).
-6. **Submodules**: Use recorded revisions locally. Update upstream revisions
-   through the scheduled pull request workflow. Do not create local pointer commits.
-7. **Bash version on macOS**: macOS ships bash 3.2 and non-login SSH sessions
+6. **Bash version on macOS**: macOS ships bash 3.2 and non-login SSH sessions
   lack `/usr/local/bin` in PATH, breaking any bash 4+ feature. The fix is:
   - For any new top-level entry point script: source `bash/core/init.bash` as
   the first line. It normalizes PATH on macOS (propagates to all child
@@ -257,12 +255,12 @@ does not fully replicate a login session.
     DOTDOTFILES="${DOTDOTFILES:-$HOME/.dotfiles}"
     source "$DOTDOTFILES/bash/core/init.bash"
     ```
-8. **Fresh-host bootstrap**: Bootstrap entrypoints must work on a fresh macOS
+7. **Fresh-host bootstrap**: Bootstrap entrypoints must work on a fresh macOS
    or Debian/Ubuntu host before optional tools are installed. Do not require
    `rg`, system `go`, `shfmt`, `ast-grep`, Rust tools, Go-installed tools, or
    catalog-installed binaries in code that runs before package provisioning
    finishes.
-9. **Writing style**: All prose in dotfiles documentation must follow
+8. **Writing style**: All prose in dotfiles documentation must follow
    agent-gate's `no-fused-thoughts` rule. Each sentence needs a concrete
    subject, a concrete verb, and enough context to read aloud without
    reconstructing omitted meaning. Each sentence must add one complete idea

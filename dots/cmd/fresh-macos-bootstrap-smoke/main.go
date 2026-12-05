@@ -6,7 +6,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -85,11 +84,6 @@ func runDirect(ctx context.Context, repoRoot string) error {
 	repoRoot, err := resolveRepoRoot(repoRoot)
 	if err != nil {
 		return err
-	}
-
-	if err := freshsmoke.AssertSmokeSubmodulesPresent(repoRoot); err != nil {
-		slog.ErrorContext(ctx, "checking smoke submodules", "err", err)
-		return fmt.Errorf("checking smoke submodules: %w", err)
 	}
 
 	home, err := os.MkdirTemp("", "dotfiles-fresh-macos-*")
@@ -355,9 +349,8 @@ const vmSmokeRepoDir = "/tmp/dotfiles-smoke-repo"
 
 // cloneWorkspaceInVM copies the read-only VM workspace mount to a writable
 // path, scrubs stale in-flight git state from the developer's machine, and
-// redirects origin (and each submodule's origin) to the local copy so that
-// any git fetch stays on disk without needing network access or write
-// permission to the Tart shared-files mount.
+// points origin at the read-only mount. A git fetch then reads the mount
+// without network access and without writing to the Tart shared-files mount.
 func cloneWorkspaceInVM(ctx context.Context, roMount string) error {
 	slog.InfoContext(
 		ctx,
@@ -396,43 +389,6 @@ func cloneWorkspaceInVM(ctx context.Context, roMount string) error {
 		return err
 	}
 
-	libDir := filepath.Join(vmSmokeRepoDir, "lib")
-	entries, err := os.ReadDir(libDir)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-
-		slog.ErrorContext(ctx, "reading lib dir", "err", err)
-
-		return fmt.Errorf("reading lib dir: %w", err)
-	}
-
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-
-		smDir := filepath.Join(libDir, entry.Name())
-		if _, statErr := os.Stat(filepath.Join(smDir, ".git")); statErr != nil {
-			continue
-		}
-
-		wsSmDir := filepath.Join(roMount, "lib", entry.Name())
-		if err := streamCommand(
-			ctx,
-			"git",
-			"-C",
-			smDir,
-			"remote",
-			"set-url",
-			"origin",
-			wsSmDir,
-		); err != nil {
-			return err
-		}
-	}
-
 	return nil
 }
 
@@ -451,11 +407,6 @@ func runInsideVM(ctx context.Context, repoRoot string, githubTokenFile string) e
 	}
 
 	repoRoot = vmSmokeRepoDir
-	if err := freshsmoke.AssertSmokeSubmodulesPresent(repoRoot); err != nil {
-		slog.ErrorContext(ctx, "checking smoke submodules", "err", err)
-		return fmt.Errorf("checking smoke submodules: %w", err)
-	}
-
 	home, err := os.MkdirTemp("", "dotfiles-fresh-macos-*")
 	if err != nil {
 		slog.ErrorContext(ctx, "creating smoke home", "err", err)

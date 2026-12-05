@@ -17,8 +17,6 @@ import (
 	"time"
 )
 
-var requiredSmokeSubmodules = []string{"lib/zinit"}
-
 // HasCommand reports whether command is findable via [exec.LookPath].
 func HasCommand(command string) bool {
 	_, err := exec.LookPath(command)
@@ -102,35 +100,6 @@ func AssertCommandsOnPath(pathEnv string, commands ...string) error {
 
 	if len(missing) > 0 {
 		return fmt.Errorf("expected commands on PATH, missing: %s", strings.Join(missing, ", "))
-	}
-
-	return nil
-}
-
-// AssertSmokeSubmodulesPresent verifies that the snapshot under test includes
-// checked-out submodules. Smoke installs pass --skip-git, so install.sh will not
-// initialize submodules for the snapshot.
-func AssertSmokeSubmodulesPresent(repoRoot string) error {
-	missing := make([]string, 0)
-
-	for _, submodule := range requiredSmokeSubmodules {
-		gitPath := filepath.Join(repoRoot, submodule, ".git")
-		if _, err := os.Stat(gitPath); err == nil {
-			continue
-		} else if errors.Is(err, os.ErrNotExist) {
-			missing = append(missing, submodule)
-			continue
-		} else {
-			slog.Error("checking smoke submodule", "submodule", submodule, "err", err)
-			return fmt.Errorf("checking smoke submodule %s: %w", submodule, err)
-		}
-	}
-
-	if len(missing) > 0 {
-		return fmt.Errorf(
-			"fresh smoke requires checked out submodules: %s; run git submodule update --init --recursive before smoke",
-			strings.Join(missing, ", "),
-		)
 	}
 
 	return nil

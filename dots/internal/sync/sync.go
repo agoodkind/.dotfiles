@@ -415,17 +415,7 @@ func runUpdateSteps(
 		return err
 	}
 
-	if err := step(
-		"Updating and compiling zinit plugins",
-		false,
-		func(ctx context.Context) error {
-			if options.QuickMode || options.SkipNetwork {
-				return nil
-			}
-
-			return workspace.UpdateZinitPlugins(ctx, dotfiles, logger)
-		},
-	); err != nil {
+	if err := runZinitSteps(options, logger, step); err != nil {
 		return err
 	}
 
@@ -486,6 +476,32 @@ func runUpdateSteps(
 	}
 
 	return nil
+}
+
+func runZinitSteps(options Options, logger *telemetry.Logger, step syncStep) error {
+	if err := step(
+		"Installing zinit",
+		false,
+		func(ctx context.Context) error {
+			onlyIfMissing := options.QuickMode || options.SkipNetwork
+
+			return workspace.InstallZinit(ctx, onlyIfMissing, logger)
+		},
+	); err != nil {
+		return err
+	}
+
+	return step(
+		"Updating and compiling zinit plugins",
+		false,
+		func(ctx context.Context) error {
+			if options.QuickMode || options.SkipNetwork {
+				return nil
+			}
+
+			return workspace.UpdateZinitPlugins(ctx, logger)
+		},
+	)
 }
 
 func runCompilationSteps(dotfiles string, logger *telemetry.Logger, step syncStep) error {

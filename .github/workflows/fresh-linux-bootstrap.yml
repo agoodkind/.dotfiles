@@ -20,8 +20,6 @@ jobs:
         image: ["debian:trixie", "ubuntu:24.04", "ubuntu:26.04"]
     steps:
       - uses: actions/checkout@v7
-        with:
-          submodules: recursive
 
       - uses: actions/setup-go@v7
         with:

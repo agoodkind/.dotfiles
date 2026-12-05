@@ -42,3 +42,19 @@ func ResolveConfigPath(value string, dotfiles string) string {
 		},
 	)
 }
+
+// ZinitDir returns the folder where sync installs the zinit release.
+//
+// plugins.zsh sources zinit.zsh from this folder.
+//
+// Example:
+//
+//	zinitScript := filepath.Join(util.ZinitDir(), "zinit.zsh")
+func ZinitDir() string {
+	dataHome := os.Getenv("XDG_DATA_HOME")
+	if dataHome == "" {
+		dataHome = filepath.Join(os.Getenv("HOME"), ".local", "share")
+	}
+
+	return filepath.Join(dataHome, "zinit", "zinit.git")
+}

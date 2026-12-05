@@ -11,6 +11,7 @@ import (
 	"goodkind.io/.dotfiles/internal/cmdexec"
 	"goodkind.io/.dotfiles/internal/runner"
 	"goodkind.io/.dotfiles/internal/telemetry"
+	"goodkind.io/.dotfiles/internal/util"
 )
 
 // Recompile recompiles stale .zsh files to .zwc byte-code in the dotfiles directories.
@@ -21,7 +22,7 @@ func Recompile(ctx context.Context, dotfiles string, dispatchLogger *telemetry.L
 
 	dirs := []string{
 		filepath.Join(dotfiles, "zshrc"),
-		filepath.Join(dotfiles, "lib", "zinit"),
+		util.ZinitDir(),
 		filepath.Join(dotfiles, "home"),
 		filepath.Join(dotfiles, "bin"),
 		filepath.Join(os.Getenv("HOME"), ".local", "share", "zinit", "plugins"),

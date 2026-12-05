@@ -22,7 +22,9 @@ import (
 	"goodkind.io/.dotfiles/internal/sync/common"
 	"goodkind.io/.dotfiles/internal/sync/platform/macos"
 	"goodkind.io/.dotfiles/internal/sync/repository"
+	"goodkind.io/.dotfiles/internal/sync/workspace"
 	"goodkind.io/.dotfiles/internal/telemetry"
+	"goodkind.io/.dotfiles/internal/util"
 )
 
 // Run executes the background updater worker, checking for new commits and running weekly maintenance.
@@ -59,6 +61,13 @@ func Run(
 	if !hasInternet(ctx) {
 		dispatchLogger.InfoContext(ctx, "updater: no internet, skipping")
 		return nil
+	}
+
+	// A dots binary from before the zinit installer can pull the commit that
+	// removed lib/zinit. The next binary installs zinit when it is missing.
+	if err := workspace.InstallZinit(ctx, true, dispatchLogger); err != nil {
+		dispatchLogger.WarnContextWithErr(ctx, "updater: installing zinit failed", err)
+		notifyf("warn", "zinit is missing and could not be installed; run dots sync")
 	}
 
 	pulled, oldSHA, newSHA, err := repository.UpdateRepo(ctx, dotfiles, dispatchLogger)
@@ -189,15 +198,17 @@ func doWeeklyUpdate(
 
 	dispatchLogger.InfoContext(ctx, "updater: weekly sync exited successfully")
 
-	zinitPath := filepath.Join(dotfiles, "lib", "zinit", "zinit.zsh")
+	zinitPath := filepath.Join(util.ZinitDir(), "zinit.zsh")
 	if _, err := os.Stat(zinitPath); err == nil {
 		_, _ = cmdexec.OutputWithLoggerAndEnv(
 			ctx,
 			dispatchLogger,
-			append(os.Environ(), "DOTDOTFILES="+dotfiles),
+			os.Environ(),
 			"zsh",
 			"-c",
-			"source \"$DOTDOTFILES/lib/zinit/zinit.zsh\"; zinit update --all --quiet",
+			"source \"$1\"; zinit update --all --quiet",
+			"zsh",
+			zinitPath,
 		)
 	}
 

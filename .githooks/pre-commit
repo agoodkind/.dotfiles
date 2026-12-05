@@ -90,7 +90,6 @@ fi
 _staged_shell=()
 while IFS= read -r _f; do
     case "$_f" in
-        lib/zinit/*) ;;
         *.sh | *.bash | *.zsh) _staged_shell+=("$_f") ;;
     esac
 done < <(git diff --cached --name-only --diff-filter=ACMR)

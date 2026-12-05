@@ -25,5 +25,4 @@ jobs:
     with:
       apt_packages: zsh
       go_version_file: dots/go.mod
-      submodules: recursive
       working_directory: dots
