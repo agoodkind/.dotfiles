@@ -21,6 +21,11 @@ const (
 	hintLinkedDefault = "  Use a feature branch in this worktree."
 )
 
+const (
+	msgClaudeWorktree  = "error: cannot create a worktree inside a .claude folder of a repository."
+	hintClaudeWorktree = "  Create the worktree under ~/.worktrees instead."
+)
+
 // RefusalError is a policy block. Git should print the message and exit 1.
 type RefusalError struct {
 	lines []string

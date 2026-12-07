@@ -72,6 +72,32 @@ func TestCursorCanAddWorktreeButCannotSwitchItToDefault(t *testing.T) {
 	assertGitOutput(t, linked, "linked-feature", "branch", "--show-current")
 }
 
+func TestWorktreeInsideRepositoryClaudeFolderIsRefused(t *testing.T) {
+	repo := newSeededRepo(t)
+	enableGlobalHooks(t, repo)
+	linked := filepath.Join(repo, "tools", ".claude", "worktrees", "feature")
+
+	assertGitRefusal(t, repo, msgClaudeWorktree, "worktree", "add", "-b", "feature", linked)
+	if _, err := os.Stat(linked); !os.IsNotExist(err) {
+		t.Fatalf("stat %s = %v, want the refused worktree removed", linked, err)
+	}
+
+	worktrees := gitOutputForTest(t, repo, "worktree", "list", "--porcelain")
+	if strings.Count(worktrees, "worktree ") != 1 {
+		t.Fatalf("git worktree list = %q, want only the primary checkout", worktrees)
+	}
+}
+
+func TestClaudeWorktreeInClaudeFolderOutsideRepositoryIsAllowed(t *testing.T) {
+	repo := newSeededRepo(t)
+	linked := filepath.Join(filepath.Dir(repo), ".claude", "worktrees", "feature")
+	enableGlobalHooks(t, repo)
+	t.Setenv("CLAUDECODE", "1")
+
+	mustGit(t, repo, "worktree", "add", "-b", "feature", linked)
+	assertGitOutput(t, linked, "feature", "branch", "--show-current")
+}
+
 func TestClaudeSubmoduleUpdateChecksOutPinnedCommit(t *testing.T) {
 	fixture := newSubmoduleFixture(t)
 	enableAgentPolicy(t, fixture.root)

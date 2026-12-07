@@ -275,25 +275,25 @@ func superprojectGitlink(ctx context.Context, superproject string, path string) 
 	return fields[1], true
 }
 
-func worktreeHeadSetup(ctx context.Context) bool {
+func newWorktreePath(ctx context.Context) (string, bool) {
 	currentHead, err := gitOutput(ctx, "rev-parse", "--path-format=absolute", "--git-path", "HEAD")
 	if err != nil {
-		return false
+		return "", false
 	}
 
 	if _, err := os.Stat(currentHead + ".lock"); !os.IsNotExist(err) {
-		return false
+		return "", false
 	}
 
 	commonDir, err := gitOutput(ctx, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
-		return false
+		return "", false
 	}
 
 	worktreesDir := filepath.Join(canonicalGitPath(commonDir), "worktrees")
 	entries, err := os.ReadDir(worktreesDir)
 	if err != nil {
-		return false
+		return "", false
 	}
 
 	for _, entry := range entries {
@@ -302,7 +302,8 @@ func worktreeHeadSetup(ctx context.Context) bool {
 		}
 
 		dir := filepath.Join(worktreesDir, entry.Name())
-		if _, err := os.Stat(filepath.Join(dir, "gitdir")); err != nil {
+		gitdirContent, err := os.ReadFile(filepath.Join(dir, "gitdir"))
+		if err != nil {
 			continue
 		}
 
@@ -311,10 +312,17 @@ func worktreeHeadSetup(ctx context.Context) bool {
 			continue
 		}
 
-		if _, err := os.Stat(filepath.Join(dir, "HEAD.lock")); err == nil {
-			return true
+		if _, err := os.Stat(filepath.Join(dir, "HEAD.lock")); err != nil {
+			continue
 		}
+
+		dotGit := strings.TrimSpace(string(gitdirContent))
+		if !filepath.IsAbs(dotGit) {
+			dotGit = filepath.Join(dir, dotGit)
+		}
+
+		return filepath.Dir(dotGit), true
 	}
 
-	return false
+	return "", false
 }

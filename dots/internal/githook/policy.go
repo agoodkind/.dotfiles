@@ -22,10 +22,6 @@ func applyReferenceTransaction(ctx context.Context, state string, stdin io.Reade
 		return nil
 	}
 
-	if state == preparedState && !checkoutHarnessActive() {
-		return nil
-	}
-
 	updates, err := readRefUpdates(ctx, stdin)
 	if err != nil {
 		return err
@@ -40,12 +36,7 @@ func applyReferenceTransaction(ctx context.Context, state string, stdin io.Reade
 		}
 
 		if state == preparedState && update.refName == headRef {
-			layout := inspectRepo(ctx)
-			if !layout.ready {
-				return errUnknownCheckout
-			}
-
-			if err := applyHeadUpdate(ctx, layout, update); err != nil {
+			if err := applyHeadUpdate(ctx, update); err != nil {
 				return err
 			}
 		}
@@ -54,9 +45,22 @@ func applyReferenceTransaction(ctx context.Context, state string, stdin io.Reade
 	return nil
 }
 
-func applyHeadUpdate(ctx context.Context, layout repoLayout, update refUpdate) error {
-	if worktreeHeadSetup(ctx) {
+func applyHeadUpdate(ctx context.Context, update refUpdate) error {
+	if worktreePath, created := newWorktreePath(ctx); created {
+		if claudeFolderInRepository(worktreePath) {
+			return refuse(msgClaudeWorktree, hintClaudeWorktree)
+		}
+
 		return nil
+	}
+
+	if !checkoutHarnessActive() {
+		return nil
+	}
+
+	layout := inspectRepo(ctx)
+	if !layout.ready {
+		return errUnknownCheckout
 	}
 
 	target, symbolic := branchFromSymbolicValue(update.newValue)
