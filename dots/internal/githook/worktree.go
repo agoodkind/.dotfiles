@@ -23,16 +23,61 @@ const (
 
 var fixedTemporaryRoots = []string{"/tmp", "/private/tmp"}
 
-func applyNewWorktree(ctx context.Context, worktreePath string) error {
+func applyNewWorktree(ctx context.Context, worktreePath string, update refUpdate) error {
+	checkoutTarget := update.newValue
+	if branch, symbolic := branchFromSymbolicValue(update.newValue); symbolic {
+		checkoutTarget = branch
+	}
+
+	temporaryPath := filepath.Join(os.TempDir(), filepath.Base(worktreePath))
+	temporaryCommand := worktreeAddCommand(temporaryPath, checkoutTarget)
+	temporaryHint := fmt.Sprintf(hintTemporaryWorktree, temporaryCommand)
+
 	if claudeFolderInRepository(worktreePath) {
-		return refuse(msgClaudeWorktree, hintClaudeWorktree)
+		return refuse(msgClaudeWorktree, temporaryHint)
 	}
 
 	if !agentenv.Active() || interactiveTerminal() || insideTemporaryDir(worktreePath) {
 		return nil
 	}
 
-	return confirmWorktreeOutsideTemporaryDir(ctx, worktreePath)
+	requestedHint := fmt.Sprintf(
+		hintRequestedWorktree,
+		worktreeAddCommand(worktreePath, checkoutTarget),
+	)
+	refusal := &RefusalError{
+		lines: []string{
+			msgWorktreeOutsideTemporaryDir,
+			temporaryHint,
+			requestedHint,
+			hintAskUserForWorktree,
+		},
+	}
+
+	return confirmWorktreeOutsideTemporaryDir(ctx, worktreePath, refusal)
+}
+
+func worktreeAddCommand(path string, checkoutTarget string) string {
+	return worktreeAddCommandStart + shellWord(path) + " " + shellWord(checkoutTarget)
+}
+
+func shellWord(value string) string {
+	safe := value != "" && strings.IndexFunc(value, unsafeShellRune) == -1
+	if safe {
+		return value
+	}
+
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
+}
+
+func unsafeShellRune(character rune) bool {
+	isLetter := character >= 'a' && character <= 'z' || character >= 'A' && character <= 'Z'
+	isDigit := character >= '0' && character <= '9'
+	if isLetter || isDigit {
+		return false
+	}
+
+	return !strings.ContainsRune("_-./+:@%", character)
 }
 
 func claudeFolderInRepository(path string) bool {
@@ -102,7 +147,11 @@ func pathWithin(path string, root string) bool {
 	return relative != ".." && !strings.HasPrefix(relative, parentPrefix)
 }
 
-func confirmWorktreeOutsideTemporaryDir(ctx context.Context, worktreePath string) error {
+func confirmWorktreeOutsideTemporaryDir(
+	ctx context.Context,
+	worktreePath string,
+	refusal *RefusalError,
+) error {
 	commonDir, err := gitOutput(ctx, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return err
@@ -141,5 +190,5 @@ func confirmWorktreeOutsideTemporaryDir(ctx context.Context, worktreePath string
 		return fmt.Errorf("write worktree confirmation marker %s: %w", markerPath, err)
 	}
 
-	return &RefusalError{lines: []string{msgWorktreeOutsideTemporaryDir}}
+	return refusal
 }

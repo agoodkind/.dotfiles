@@ -47,7 +47,7 @@ func applyReferenceTransaction(ctx context.Context, state string, stdin io.Reade
 
 func applyHeadUpdate(ctx context.Context, update refUpdate) error {
 	if worktreePath, created := newWorktreePath(ctx); created {
-		return applyNewWorktree(ctx, worktreePath)
+		return applyNewWorktree(ctx, worktreePath, update)
 	}
 
 	if !checkoutHarnessActive() {

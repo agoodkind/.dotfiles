@@ -108,16 +108,20 @@ func TestClaudeWorktreeOutsideTemporaryDirIsRefusedOnFirstAttempt(t *testing.T) 
 	t.Setenv("TMPDIR", temporaryDir)
 	t.Setenv("CLAUDECODE", "1")
 
-	assertGitRefusal(
-		t,
-		repo,
+	output, err := runGitResult(t, repo, "worktree", "add", "-b", "feature", linked)
+	temporaryCommand := "git worktree add " + filepath.Join(temporaryDir, "linked") + " feature"
+
+	requestedCommand := "git worktree add " + linked + " feature"
+	for _, want := range []string{
 		msgWorktreeOutsideTemporaryDir,
-		"worktree",
-		"add",
-		"-b",
-		"feature",
-		linked,
-	)
+		temporaryCommand,
+		requestedCommand,
+	} {
+		if err == nil || !strings.Contains(output, want) {
+			t.Fatalf("git worktree add error = %v, want output with %q:\n%s", err, want, output)
+		}
+	}
+
 	if _, err := os.Stat(linked); !os.IsNotExist(err) {
 		t.Fatalf("stat %s = %v, want the refused worktree removed", linked, err)
 	}
