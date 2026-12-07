@@ -97,6 +97,7 @@ func TestMain(m *testing.M) {
 		"GEMINI_CLI",
 		"CURSOR_AGENT",
 		"DOTFILES_AGENT_SHELL",
+		"TERM_PROGRAM",
 	} {
 		if err := os.Unsetenv(name); err != nil {
 			fmt.Fprintln(os.Stderr, err)

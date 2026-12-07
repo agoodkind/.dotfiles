@@ -88,6 +88,44 @@ func TestWorktreeInsideRepositoryClaudeFolderIsRefused(t *testing.T) {
 	}
 }
 
+func TestClaudeWorktreeOutsideTemporaryDirIsRefusedOnFirstAttempt(t *testing.T) {
+	repo := newSeededRepo(t)
+	root := filepath.Dir(repo)
+
+	for _, temporaryRoot := range fixedTemporaryRoots {
+		if pathWithin(root, temporaryRoot) {
+			t.Skipf("the test fixture %s is inside %s", root, temporaryRoot)
+		}
+	}
+
+	linked := filepath.Join(root, "linked")
+	temporaryDir := filepath.Join(root, "tmp")
+	if err := os.Mkdir(temporaryDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	enableGlobalHooks(t, repo)
+	t.Setenv("TMPDIR", temporaryDir)
+	t.Setenv("CLAUDECODE", "1")
+
+	assertGitRefusal(
+		t,
+		repo,
+		msgWorktreeOutsideTemporaryDir,
+		"worktree",
+		"add",
+		"-b",
+		"feature",
+		linked,
+	)
+	if _, err := os.Stat(linked); !os.IsNotExist(err) {
+		t.Fatalf("stat %s = %v, want the refused worktree removed", linked, err)
+	}
+
+	mustGit(t, repo, "worktree", "add", linked, "feature")
+	assertGitOutput(t, linked, "feature", "branch", "--show-current")
+}
+
 func TestClaudeWorktreeInClaudeFolderOutsideRepositoryIsAllowed(t *testing.T) {
 	repo := newSeededRepo(t)
 	linked := filepath.Join(filepath.Dir(repo), ".claude", "worktrees", "feature")

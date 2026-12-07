@@ -47,11 +47,7 @@ func applyReferenceTransaction(ctx context.Context, state string, stdin io.Reade
 
 func applyHeadUpdate(ctx context.Context, update refUpdate) error {
 	if worktreePath, created := newWorktreePath(ctx); created {
-		if claudeFolderInRepository(worktreePath) {
-			return refuse(msgClaudeWorktree, hintClaudeWorktree)
-		}
-
-		return nil
+		return applyNewWorktree(ctx, worktreePath)
 	}
 
 	if !checkoutHarnessActive() {
