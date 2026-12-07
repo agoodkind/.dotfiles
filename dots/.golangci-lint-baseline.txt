@@ -1,4 +1,5 @@
-# golangci-lint: generated_at=2026-11-14T07:31:22Z
+# golangci-lint: generated_at=2026-12-07T05:43:57Z
+internal/telemetry/telemetry.go:140:60: correlation.HandlerOptions is missing fields Strict, Required (exhaustruct_v5)	# golangci-lint:first_added=2026-12-07T05:43:57Z last_seen=2026-12-07T05:43:57Z
 cmd/dots/main.go:72:10: Magic number: 2, in <return> detected (mnd)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
 cmd/dots/main.go:108:28: string `--help` has 5 occurrences, but such constant `cmdHelpLong` already exists (goconst)	# golangci-lint:first_added=2026-11-14T07:28:18Z last_seen=2026-11-14T07:31:22Z
 cmd/dots/main.go:111:1: The line is 130 characters long, which exceeds the maximum of 120 characters. (lll)	# golangci-lint:first_added=2026-11-14T07:31:22Z last_seen=2026-11-14T07:31:22Z
