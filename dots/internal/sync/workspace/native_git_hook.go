@@ -18,11 +18,12 @@ import (
 )
 
 const (
-	preCommitEvent       = "pre-commit"
-	nativePreCommitHook  = "dotfiles-pre-commit"
-	nativePreCommitKey   = "hook." + nativePreCommitHook
-	nativePreCommitCmd   = nativePreCommitKey + ".command"
-	nativePreCommitEvent = nativePreCommitKey + ".event"
+	dotsEphemeralRunEnvKey = "DOTS_EPHEMERAL_RUN"
+	preCommitEvent         = "pre-commit"
+	nativePreCommitHook    = "dotfiles-pre-commit"
+	nativePreCommitKey     = "hook." + nativePreCommitHook
+	nativePreCommitCmd     = nativePreCommitKey + ".command"
+	nativePreCommitEvent   = nativePreCommitKey + ".event"
 )
 
 var (
@@ -44,6 +45,31 @@ func installNativeGitHooks(ctx context.Context, dotfiles string, logger *telemet
 
 	if err := requireNativeHookGit(ctx); err != nil {
 		return err
+	}
+
+	if os.Getenv(dotsEphemeralRunEnvKey) == "1" {
+		binaryPath, pathErr := dotsBinaryPath(ctx)
+		if pathErr != nil {
+			return pathErr
+		}
+
+		_, statErr := os.Stat(binaryPath)
+		if errors.Is(statErr, os.ErrNotExist) {
+			slog.InfoContext(
+				ctx,
+				"skipping global git hook registration during ephemeral go run without cached dots binary",
+				"path",
+				binaryPath,
+			)
+			if logger != nil {
+				logger.InfoContext(
+					ctx,
+					"  skipping global git hook registration (ephemeral go run without cached dots binary)",
+				)
+			}
+
+			return nil
+		}
 	}
 
 	binary, err := installedDotsBinary(ctx)

@@ -263,6 +263,55 @@ func TestNativePreCommitRejectsMissingBinaryBeforeRegistration(t *testing.T) {
 	assertNativeHookConfigAbsent(t, dotfiles)
 }
 
+func TestNativePreCommitSkipsMissingBinaryDuringEphemeralRun(t *testing.T) {
+	home, dotfiles := isolateNativeHookGit(t)
+	if err := requireNativeHookGit(t.Context()); err != nil {
+		t.Skip(err)
+	}
+
+	missing := filepath.Join(home, "missing dots")
+	t.Setenv("DOTS_BINARY", missing)
+
+	var logOutput bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(
+		slog.New(
+			slog.NewTextHandler(
+				&logOutput,
+				&slog.HandlerOptions{
+					Level: slog.LevelInfo,
+				},
+			),
+		),
+	)
+	t.Cleanup(func() {
+		slog.SetDefault(previousLogger)
+	})
+
+	t.Setenv(dotsEphemeralRunEnvKey, "1")
+	if err := SyncGlobalGitHooks(t.Context(), dotfiles, nil); err != nil {
+		t.Fatalf("expected ephemeral run with missing binary to succeed, got %v", err)
+	}
+
+	assertNativeHookConfigAbsent(t, dotfiles)
+
+	if strings.Contains(logOutput.String(), "level=WARN") {
+		t.Fatalf("expected no warning log during ephemeral skip, got: %s", logOutput.String())
+	}
+
+	if !strings.Contains(logOutput.String(), "level=INFO") {
+		t.Fatalf("expected info log during ephemeral skip, got: %s", logOutput.String())
+	}
+
+	t.Setenv(dotsEphemeralRunEnvKey, "")
+	if err := SyncGlobalGitHooks(t.Context(), dotfiles, nil); err == nil ||
+		!strings.Contains(err.Error(), missing) {
+		t.Fatalf("expected non-ephemeral sync to report the missing dots binary, got %v", err)
+	}
+
+	assertNativeHookConfigAbsent(t, dotfiles)
+}
+
 func TestNativePreCommitRejectsUnsupportedGitBeforeRegistration(t *testing.T) {
 	_, dotfiles := isolateNativeHookGit(t)
 	if err := requireNativeHookGit(t.Context()); err == nil {
@@ -317,6 +366,7 @@ func isolateNativeHookGit(t *testing.T) (string, string) {
 		"GEMINI_CLI",
 		"DOTS_BINARY",
 		"DOTS_BINARY_DIR",
+		"DOTS_EPHEMERAL_RUN",
 		"XDG_CACHE_HOME",
 	} {
 		if previous, ok := os.LookupEnv(name); ok {

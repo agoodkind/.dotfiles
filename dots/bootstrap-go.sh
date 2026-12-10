@@ -592,7 +592,7 @@ run_dots_go_command() {
         return 1
     fi
 
-    GOTOOLCHAIN="$(dots_go_toolchain)" GO111MODULE=on GOWORK=off \
+    DOTS_EPHEMERAL_RUN=1 GOTOOLCHAIN="$(dots_go_toolchain)" GO111MODULE=on GOWORK=off \
         dots_without_git_env \
         "$GO_BINARY" run -C "$DOTDOTFILES/dots" -buildvcs=false ./cmd/dots "$command" "$@"
 }
