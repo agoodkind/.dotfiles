@@ -37,7 +37,13 @@ func xdgStateDir() string {
 // LinkDotfiles creates symlinks in the home directory for each file in the dotfiles home/ directory.
 func LinkDotfiles(ctx context.Context, dotfiles string, logger *telemetry.Logger) error {
 	slog.InfoContext(ctx, "workspace: LinkDotfiles")
-	homeDir := os.Getenv("HOME")
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		slog.WarnContext(ctx, "workspace: resolving home directory", "err", err)
+
+		return fmt.Errorf("resolving home directory: %w", err)
+	}
+
 	backupPath := filepath.Join(
 		xdgDataDir(),
 		"dots",

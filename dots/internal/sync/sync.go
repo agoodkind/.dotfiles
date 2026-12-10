@@ -24,6 +24,7 @@ import (
 	"goodkind.io/.dotfiles/internal/sync/tools"
 	"goodkind.io/.dotfiles/internal/sync/workspace"
 	"goodkind.io/.dotfiles/internal/telemetry"
+	"goodkind.io/.dotfiles/internal/util"
 )
 
 // Options controls which phases and checks the sync pipeline performs.
@@ -196,8 +197,15 @@ func resolveDotfilesEnv() string {
 }
 
 func openSyncLogger() (*telemetry.Logger, string, error) {
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		slog.Error("sync: openSyncLogger: resolving home directory", "err", err)
+
+		return nil, "", fmt.Errorf("resolving home directory: %w", err)
+	}
+
 	if err := os.MkdirAll(
-		filepath.Clean(filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles")),
+		filepath.Clean(filepath.Join(homeDir, ".cache", "dotfiles")),
 		0o755,
 	); err != nil {
 		slog.Error("sync: openSyncLogger: creating cache directory", "err", err)
@@ -206,10 +214,10 @@ func openSyncLogger() (*telemetry.Logger, string, error) {
 
 	logPath := os.Getenv("DOTFILES_LOG")
 	if logPath == "" {
-		logPath = filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles", "sync.log")
+		logPath = filepath.Join(homeDir, ".cache", "dotfiles", "sync.log")
 	}
 
-	if err := os.MkdirAll(filepath.Dir(filepath.Clean(logPath)), 0o755); err != nil {
+	if err := util.MkdirAll(filepath.Dir(filepath.Clean(logPath)), 0o755); err != nil {
 		slog.Error("sync: openSyncLogger: creating log directory", "err", err)
 		return nil, "", fmt.Errorf("creating log directory: %w", err)
 	}
@@ -224,14 +232,16 @@ func openSyncLogger() (*telemetry.Logger, string, error) {
 }
 
 func acquireSyncLock(ctx context.Context, logger *telemetry.Logger) (*os.File, int, bool, error) {
-	if err := os.MkdirAll(
-		filepath.Clean(filepath.Join(os.Getenv("HOME"), ".cache")),
-		0o755,
-	); err != nil {
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		return nil, 0, false, fmt.Errorf("resolving home directory: %w", err)
+	}
+
+	if err := os.MkdirAll(filepath.Clean(filepath.Join(homeDir, ".cache")), 0o755); err != nil {
 		return nil, 0, false, fmt.Errorf("creating cache directory: %w", err)
 	}
 
-	lockPath := filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles_sync.flock")
+	lockPath := filepath.Join(homeDir, ".cache", "dotfiles_sync.flock")
 	lockFile, err := os.OpenFile(filepath.Clean(lockPath), os.O_CREATE|os.O_RDWR, 0o666)
 	if err != nil {
 		return nil, 0, false, fmt.Errorf("opening sync lock file: %w", err)

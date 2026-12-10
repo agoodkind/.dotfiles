@@ -115,13 +115,20 @@ func NeedsCompile(source string, target string) bool {
 // RebuildZcompdump removes and regenerates the zsh completion dump file.
 func RebuildZcompdump(ctx context.Context, dotfiles string, logger *telemetry.Logger) error {
 	slog.InfoContext(ctx, "compilation: RebuildZcompdump")
-	_ = os.RemoveAll(filepath.Clean(filepath.Join(os.Getenv("HOME"), ".zcompdump")))
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		slog.ErrorContext(ctx, "resolve home directory", "err", err)
+
+		return fmt.Errorf("resolve home directory: %w", err)
+	}
+
+	zcompdump := filepath.Join(homeDir, ".zcompdump")
+	_ = os.RemoveAll(filepath.Clean(zcompdump))
 	if !runner.HasCommand("zsh") {
 		return nil
 	}
 
 	fpath := filepath.Join(dotfiles, "zshrc", "completions")
-	zcompdump := filepath.Join(os.Getenv("HOME"), ".zcompdump")
 	autoloadCmd := fmt.Sprintf("fpath=(\"%s\" $fpath)\nautoload -Uz compinit\n", fpath)
 	if err := cmdexec.RunWithLogger(
 		ctx,
@@ -151,7 +158,14 @@ func RebuildPreferCache(ctx context.Context, dotfiles string, logger *telemetry.
 
 // CreateHushLogin creates the ~/.hushlogin file if it does not already exist.
 func CreateHushLogin(ctx context.Context, _ *telemetry.Logger) error {
-	path := filepath.Join(os.Getenv("HOME"), ".hushlogin")
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		slog.WarnContext(ctx, "compilation: CreateHushLogin home failed", "err", err)
+
+		return fmt.Errorf("resolving home directory: %w", err)
+	}
+
+	path := filepath.Join(homeDir, ".hushlogin")
 	if _, err := os.Stat(filepath.Clean(path)); err == nil {
 		return nil
 	}

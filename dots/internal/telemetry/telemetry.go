@@ -497,7 +497,14 @@ func RunID(ctx context.Context) string {
 // prompt. The on-disk format is timestamp|level|logPath|runID|message; runID is
 // the durable correlation id so a reader can grep the run's lines in logPath.
 func Notify(level, message, logPath, runID string) error {
-	notifyPath := filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles", "notifications")
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		slog.Error("telemetry: Notify: resolving home directory", "err", err)
+
+		return fmt.Errorf("resolving home directory: %w", err)
+	}
+
+	notifyPath := filepath.Join(homeDir, ".cache", "dotfiles", "notifications")
 	if err := os.MkdirAll(filepath.Dir(filepath.Clean(notifyPath)), 0o755); err != nil {
 		slog.Error("telemetry: Notify: creating notification directory", "err", err)
 		return fmt.Errorf("creating notification directory: %w", err)

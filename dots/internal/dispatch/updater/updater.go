@@ -217,10 +217,18 @@ func doWeeklyUpdate(
 
 	now := strconv.FormatInt(clock.Now().Unix(), 10)
 	if weeklyMarkerPath == "" {
-		weeklyMarkerPath = filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles", "weekly_update")
+		if homeDir, homeErr := os.UserHomeDir(); homeErr == nil {
+			weeklyMarkerPath = filepath.Join(homeDir, ".cache", "dotfiles", "weekly_update")
+		}
 	}
 
-	_ = os.WriteFile(filepath.Clean(weeklyMarkerPath), []byte(now), 0o600)
+	if weeklyMarkerPath != "" {
+		cleanMarker := filepath.Clean(weeklyMarkerPath)
+		if markerRoot, rootErr := os.OpenRoot(filepath.Dir(cleanMarker)); rootErr == nil {
+			_ = markerRoot.WriteFile(filepath.Base(cleanMarker), []byte(now), 0o600)
+			_ = markerRoot.Close()
+		}
+	}
 
 	return nil
 }

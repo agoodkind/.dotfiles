@@ -2,6 +2,9 @@
 package util
 
 import (
+	"errors"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 )
@@ -57,4 +60,68 @@ func ZinitDir() string {
 	}
 
 	return filepath.Join(dataHome, "zinit", "zinit.git")
+}
+
+// MkdirAll creates dir and any missing parent directories through an [os.Root].
+//
+// Walking up to the nearest existing ancestor ensures missing subdirectories
+// are created beneath a verified directory handle without traversing outside
+// that ancestor.
+//
+// Example:
+//
+//	if err := util.MkdirAll(cacheDir, 0o755); err != nil {
+//		return err
+//	}
+func MkdirAll(dir string, perm os.FileMode) error {
+	absDir, err := filepath.Abs(filepath.Clean(dir))
+	if err != nil {
+		slog.Warn("util: resolving directory", "dir", dir, "err", err)
+
+		return fmt.Errorf("resolving directory %s: %w", dir, err)
+	}
+
+	ancestor := absDir
+
+	for {
+		root, openErr := os.OpenRoot(ancestor)
+		if openErr == nil {
+			rel, relErr := filepath.Rel(ancestor, absDir)
+			if relErr != nil {
+				_ = root.Close()
+				slog.Warn("util: computing relative directory", "dir", absDir, "err", relErr)
+
+				return fmt.Errorf("computing relative directory for %s: %w", absDir, relErr)
+			}
+
+			var mkErr error
+			if rel != "." {
+				mkErr = root.MkdirAll(rel, perm)
+			}
+
+			_ = root.Close()
+			if mkErr != nil {
+				slog.Warn("util: creating directory", "dir", absDir, "err", mkErr)
+
+				return fmt.Errorf("creating directory %s: %w", absDir, mkErr)
+			}
+
+			return nil
+		}
+
+		if !errors.Is(openErr, os.ErrNotExist) {
+			slog.Warn("util: opening ancestor directory", "dir", ancestor, "err", openErr)
+
+			return fmt.Errorf("opening ancestor directory %s: %w", ancestor, openErr)
+		}
+
+		parent := filepath.Dir(ancestor)
+		if parent == ancestor {
+			slog.Warn("util: opening filesystem root", "dir", ancestor, "err", openErr)
+
+			return fmt.Errorf("opening filesystem root %s: %w", ancestor, openErr)
+		}
+
+		ancestor = parent
+	}
 }

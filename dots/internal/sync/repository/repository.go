@@ -33,7 +33,14 @@ func UpdateRepo(
 	logger *telemetry.Logger,
 ) (bool, string, string, error) {
 	if dotfiles == "" {
-		dotfiles = filepath.Join(os.Getenv("HOME"), ".dotfiles")
+		homeDir, err := os.UserHomeDir()
+		if err != nil {
+			slog.ErrorContext(ctx, "repository: UpdateRepo: resolving home dir", "err", err)
+
+			return false, "", "", fmt.Errorf("resolving home directory: %w", err)
+		}
+
+		dotfiles = filepath.Join(homeDir, ".dotfiles")
 	}
 
 	_ = os.Setenv("DOTDOTFILES", dotfiles)
@@ -264,12 +271,13 @@ func checkDotfilesGitHealth(
 		gitDirPath = filepath.Join(dotfiles, ".git")
 	}
 
-	if _, err := os.Stat(filepath.Clean(filepath.Join(gitDirPath, "rebase-merge"))); err == nil {
-		return "rebase in progress"
-	}
-
-	if _, err := os.Stat(filepath.Clean(filepath.Join(gitDirPath, "rebase-apply"))); err == nil {
-		return "rebase in progress"
+	if gitRoot, err := os.OpenRoot(filepath.Clean(gitDirPath)); err == nil {
+		_, mergeErr := gitRoot.Stat("rebase-merge")
+		_, applyErr := gitRoot.Stat("rebase-apply")
+		_ = gitRoot.Close()
+		if mergeErr == nil || applyErr == nil {
+			return "rebase in progress"
+		}
 	}
 
 	if output, err := cmdexec.OutputWithLoggerAndEnv(
@@ -317,9 +325,13 @@ func clearStaleGitLocks(ctx context.Context, layout gitdir.Info, logger *telemet
 	removed := make([]string, 0)
 
 	for _, gitDir := range gitDirsToScan(layout) {
+		gitRoot, openErr := os.OpenRoot(filepath.Clean(gitDir))
+		if openErr != nil {
+			continue
+		}
+
 		for _, lockName := range gitLockNames {
-			lockPath := filepath.Clean(filepath.Join(gitDir, lockName))
-			lockInfo, err := os.Stat(lockPath)
+			lockInfo, err := gitRoot.Stat(lockName)
 			if err != nil {
 				continue
 			}
@@ -329,7 +341,8 @@ func clearStaleGitLocks(ctx context.Context, layout gitdir.Info, logger *telemet
 				continue
 			}
 
-			if err := os.Remove(lockPath); err != nil {
+			lockPath := filepath.Clean(filepath.Join(gitDir, lockName))
+			if err := gitRoot.Remove(lockName); err != nil {
 				slog.WarnContext(
 					ctx,
 					"repository: clearStaleGitLocks: removing stale lock",
@@ -338,11 +351,14 @@ func clearStaleGitLocks(ctx context.Context, layout gitdir.Info, logger *telemet
 					"err",
 					err,
 				)
+
 				continue
 			}
 
 			removed = append(removed, fmt.Sprintf("%s (age %s)", lockPath, age.Round(time.Minute)))
 		}
+
+		_ = gitRoot.Close()
 	}
 
 	if len(removed) > 0 && logger != nil {
@@ -592,7 +608,12 @@ func gitCommandSucceeds(ctx context.Context, worktree string, args ...string) bo
 
 // LoadOverrides reads machine-specific override settings from the local environment.
 func LoadOverrides() {
-	overrides := filepath.Join(os.Getenv("HOME"), ".overrides.local")
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+
+	overrides := filepath.Join(homeDir, ".overrides.local")
 	file, err := os.Open(filepath.Clean(overrides))
 	if err != nil {
 		return
