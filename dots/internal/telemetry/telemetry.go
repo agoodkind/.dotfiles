@@ -18,6 +18,7 @@ import (
 )
 
 const (
+	homeEnvKey             = "HOME"
 	colorReset             = "\x1b[0m"
 	colorBlue              = "\x1b[34m"
 	colorGreen             = "\x1b[32m"
@@ -80,7 +81,7 @@ func KnownLogPaths() []string {
 	paths = append(paths, dispatchLogPath())
 
 	for _, name := range cacheLogNames {
-		paths = append(paths, filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles", name))
+		paths = append(paths, filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", name))
 	}
 
 	return paths
@@ -98,7 +99,7 @@ func dispatchLogPath() string {
 
 	cacheDir := os.Getenv("XDG_CACHE_HOME")
 	if cacheDir == "" {
-		cacheDir = filepath.Join(os.Getenv("HOME"), ".cache")
+		cacheDir = filepath.Join(os.Getenv(homeEnvKey), ".cache")
 	}
 
 	return filepath.Join(cacheDir, "dotfiles", "dispatch.log")
@@ -497,7 +498,14 @@ func RunID(ctx context.Context) string {
 // prompt. The on-disk format is timestamp|level|logPath|runID|message; runID is
 // the durable correlation id so a reader can grep the run's lines in logPath.
 func Notify(level, message, logPath, runID string) error {
-	notifyPath := filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles", "notifications")
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		slog.Error("telemetry: Notify: resolving home directory", "err", err)
+
+		return fmt.Errorf("resolving home directory: %w", err)
+	}
+
+	notifyPath := filepath.Join(homeDir, ".cache", "dotfiles", "notifications")
 	if err := os.MkdirAll(filepath.Dir(filepath.Clean(notifyPath)), 0o755); err != nil {
 		slog.Error("telemetry: Notify: creating notification directory", "err", err)
 		return fmt.Errorf("creating notification directory: %w", err)

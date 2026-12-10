@@ -73,7 +73,14 @@ func Rebuild(ctx context.Context, dispatchLogger *telemetry.Logger) error {
 		return fmt.Errorf("stat path_helper: %w", err)
 	}
 
-	cacheDir := filepath.Join(os.Getenv("HOME"), ".cache", "zsh_startup")
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		slog.WarnContext(ctx, "pathcache: resolving home dir", slog.Any("error", err))
+
+		return fmt.Errorf("resolving home directory: %w", err)
+	}
+
+	cacheDir := filepath.Join(homeDir, ".cache", "zsh_startup")
 	if err := os.MkdirAll(filepath.Clean(cacheDir), 0o755); err != nil {
 		slog.WarnContext(ctx, "pathcache: creating path cache dir", slog.Any("error", err))
 		return fmt.Errorf("creating path cache directory: %w", err)

@@ -280,7 +280,15 @@ func verifySkillReference(skillPath, reference string) error {
 		return fmt.Errorf("skill reference %s resolves outside skill directory", reference)
 	}
 
-	info, err := os.Stat(resolved)
+	root, err := os.OpenRoot(skillPath)
+	if err != nil {
+		slog.Warn("opening GitHub skill directory", "path", skillPath, "err", err)
+
+		return fmt.Errorf("opening skill directory %s: %w", skillPath, err)
+	}
+	defer root.Close()
+
+	info, err := root.Stat(relative)
 	if err != nil {
 		slog.Warn("reading GitHub skill reference", "reference", reference, "err", err)
 		return fmt.Errorf("reading skill reference %s: %w", reference, err)

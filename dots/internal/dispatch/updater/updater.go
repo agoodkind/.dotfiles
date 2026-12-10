@@ -27,6 +27,8 @@ import (
 	"goodkind.io/.dotfiles/internal/util"
 )
 
+const dotfilesEnvKey = "DOTDOTFILES"
+
 // Run executes the background updater worker, checking for new commits and running weekly maintenance.
 func Run(
 	ctx context.Context,
@@ -132,7 +134,7 @@ func Run(
 
 func runSyncOnly(ctx context.Context, dotfiles string, dispatchLogger *telemetry.Logger) error {
 	if dotfiles != "" {
-		_ = os.Setenv("DOTDOTFILES", dotfiles)
+		_ = os.Setenv(dotfilesEnvKey, dotfiles)
 	}
 
 	runErr := syncer.Run(
@@ -168,7 +170,7 @@ func doWeeklyUpdate(
 	dispatchLogger *telemetry.Logger,
 ) error {
 	if dotfiles != "" {
-		_ = os.Setenv("DOTDOTFILES", dotfiles)
+		_ = os.Setenv(dotfilesEnvKey, dotfiles)
 	}
 
 	runErr := syncer.Run(
@@ -217,10 +219,18 @@ func doWeeklyUpdate(
 
 	now := strconv.FormatInt(clock.Now().Unix(), 10)
 	if weeklyMarkerPath == "" {
-		weeklyMarkerPath = filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles", "weekly_update")
+		if homeDir, homeErr := os.UserHomeDir(); homeErr == nil {
+			weeklyMarkerPath = filepath.Join(homeDir, ".cache", "dotfiles", "weekly_update")
+		}
 	}
 
-	_ = os.WriteFile(filepath.Clean(weeklyMarkerPath), []byte(now), 0o600)
+	if weeklyMarkerPath != "" {
+		cleanMarker := filepath.Clean(weeklyMarkerPath)
+		if markerRoot, rootErr := os.OpenRoot(filepath.Dir(cleanMarker)); rootErr == nil {
+			_ = markerRoot.WriteFile(filepath.Base(cleanMarker), []byte(now), 0o600)
+			_ = markerRoot.Close()
+		}
+	}
 
 	return nil
 }

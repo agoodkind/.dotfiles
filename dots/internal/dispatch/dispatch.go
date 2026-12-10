@@ -3,6 +3,7 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -35,6 +36,7 @@ type workerOutcome struct {
 type workerName string
 
 const (
+	homeEnvKey                          = "HOME"
 	workerUpdater            workerName = "updater"
 	workerPreferCacheRebuild workerName = "prefer-cache-rebuild"
 	workerPathCacheRebuild   workerName = "path-cache-rebuild"
@@ -269,16 +271,17 @@ func drainActiveWorkers(
 // RunWorkers acquires a dispatch lock, builds the worker list, and runs each
 // worker concurrently until all complete or the context is cancelled.
 func RunWorkers(ctx context.Context, selectedWorkers []string) error {
+	slog.InfoContext(ctx, "dispatch: RunWorkers")
 	dotfiles := os.Getenv("DOTDOTFILES")
 	if dotfiles == "" {
-		dotfiles = filepath.Join(os.Getenv("HOME"), ".dotfiles")
+		dotfiles = filepath.Join(os.Getenv(homeEnvKey), ".dotfiles")
 	}
 
 	dispatchConfig := catalog.DefaultDispatchConfig()
 
 	logPath := util.ResolveConfigPath(dispatchConfig.LogPath, dotfiles)
 	if logPath == "" {
-		logPath = filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles", "dispatch.log")
+		logPath = filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", "dispatch.log")
 	}
 
 	// A sync the updater starts runs inside this process and holds this log
@@ -286,68 +289,52 @@ func RunWorkers(ctx context.Context, selectedWorkers []string) error {
 	_ = os.Setenv("DOTFILES_DISPATCH_LOG", logPath)
 	dispatchLogger, err := telemetry.NewLogger(logPath)
 	if err != nil {
+		slog.ErrorContext(ctx, "dispatch: creating logger", "err", err)
+
 		return fmt.Errorf("creating dispatch logger: %w", err)
 	}
 	defer dispatchLogger.Close()
 	runner.SetLogger(dispatchLogger)
 	defer runner.SetLogger(nil)
-	if err := os.MkdirAll(filepath.Dir(filepath.Clean(logPath)), 0o755); err != nil {
+	if err := util.MkdirAll(filepath.Dir(filepath.Clean(logPath)), 0o755); err != nil {
 		return fmt.Errorf("creating log directory: %w", err)
 	}
 
-	if err := os.MkdirAll(filepath.Clean(filepath.Join(dotfiles, ".cache")), 0o755); err != nil {
+	if err := util.MkdirAll(filepath.Clean(filepath.Join(dotfiles, ".cache")), 0o755); err != nil {
 		return fmt.Errorf("creating cache directory: %w", err)
 	}
 
 	lockPath := util.ResolveConfigPath(dispatchConfig.LockFile, dotfiles)
 	if lockPath == "" {
-		lockPath = filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles", "dispatch.flock")
+		lockPath = filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", "dispatch.flock")
 	}
 
-	lockFile, err := os.OpenFile(filepath.Clean(lockPath), os.O_CREATE|os.O_RDWR, 0o666)
+	lockFile, flockFdInt, acquired, err := acquireDispatchLock(ctx, lockPath, dispatchLogger)
 	if err != nil {
-		return fmt.Errorf("opening dispatch lock file: %w", err)
-	}
-	defer lockFile.Close()
-
-	flockFd := lockFile.Fd()
-	if uint64(flockFd) > uint64(^uint(0)>>1) {
-		return fmt.Errorf("lock file descriptor %d exceeds int bounds", flockFd)
+		return err
 	}
 
-	flockFdInt := int(flockFd)
-	if err := syscall.Flock(flockFdInt, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		dispatchLogger.WarnContext(ctx, "another dispatch already running, exiting")
+	if !acquired {
 		return nil
 	}
 
-	defer syscall.Flock(flockFdInt, syscall.LOCK_UN)
+	defer lockFile.Close()
+	defer func() {
+		_ = syscall.Flock(flockFdInt, syscall.LOCK_UN)
+	}()
 
 	statusDir := util.ResolveConfigPath(dispatchConfig.StatusDir, dotfiles)
 	if statusDir == "" {
-		statusDir = filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles", "dispatch.lock")
+		statusDir = filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", "dispatch.lock")
 	}
 
-	if err := os.MkdirAll(filepath.Clean(statusDir), 0o755); err != nil {
-		return fmt.Errorf("creating status directory: %w", err)
-	}
-
-	if err := os.WriteFile(
-		filepath.Join(filepath.Clean(statusDir), "pid"),
-		fmt.Appendf(nil, "%d", os.Getpid()),
-		0o600,
-	); err != nil {
-		return fmt.Errorf("writing pid file: %w", err)
+	if err := writeDispatchPID(ctx, statusDir); err != nil {
+		return err
 	}
 
 	defer os.RemoveAll(statusDir)
 
-	selected := make(map[string]bool, len(selectedWorkers))
-	for _, name := range selectedWorkers {
-		if name != "" {
-			selected[name] = false
-		}
-	}
+	selected := selectedWorkerSet(selectedWorkers)
 
 	workers := buildWorkersFromConfig(
 		ctx,
@@ -386,6 +373,17 @@ func RunWorkers(ctx context.Context, selectedWorkers []string) error {
 	)
 }
 
+func selectedWorkerSet(selectedWorkers []string) map[string]bool {
+	selected := make(map[string]bool, len(selectedWorkers))
+	for _, name := range selectedWorkers {
+		if name != "" {
+			selected[name] = false
+		}
+	}
+
+	return selected
+}
+
 func logWorkersStart(ctx context.Context, workers []workerEntry, logger *telemetry.Logger) {
 	workerNames := make([]string, 0, len(workers))
 	for _, current := range workers {
@@ -397,8 +395,81 @@ func logWorkersStart(ctx context.Context, workers []workerEntry, logger *telemet
 
 func notifyDispatchLogPath(logPath string) string {
 	if logPath == "" {
-		return filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles", "dispatch.log")
+		return filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", "dispatch.log")
 	}
 
 	return logPath
+}
+
+const dispatchLockFileMode = 0o666
+
+var errLockFDOutOfBounds = errors.New("lock file descriptor exceeds int bounds")
+
+func acquireDispatchLock(
+	ctx context.Context,
+	lockPath string,
+	dispatchLogger *telemetry.Logger,
+) (*os.File, int, bool, error) {
+	cleanLockPath := filepath.Clean(lockPath)
+	lockDir := filepath.Dir(cleanLockPath)
+	if err := util.MkdirAll(lockDir, 0o755); err != nil {
+		return nil, 0, false, fmt.Errorf("creating lock directory: %w", err)
+	}
+
+	lockRoot, err := os.OpenRoot(lockDir)
+	if err != nil {
+		return nil, 0, false, fmt.Errorf("opening dispatch lock directory: %w", err)
+	}
+	defer lockRoot.Close()
+
+	lockFile, err := lockRoot.OpenFile(
+		filepath.Base(cleanLockPath),
+		os.O_CREATE|os.O_RDWR,
+		dispatchLockFileMode,
+	)
+	if err != nil {
+		return nil, 0, false, fmt.Errorf("opening dispatch lock file: %w", err)
+	}
+
+	flockFd := lockFile.Fd()
+	if uint64(flockFd) > uint64(^uint(0)>>1) {
+		_ = lockFile.Close()
+
+		return nil, 0, false, fmt.Errorf("%w: %d", errLockFDOutOfBounds, flockFd)
+	}
+
+	flockFdInt := int(flockFd)
+	if err := syscall.Flock(flockFdInt, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = lockFile.Close()
+		dispatchLogger.WarnContext(ctx, "another dispatch already running, exiting")
+
+		return nil, 0, false, nil
+	}
+
+	return lockFile, flockFdInt, true, nil
+}
+
+func writeDispatchPID(ctx context.Context, statusDir string) error {
+	cleanStatusDir := filepath.Clean(statusDir)
+	if err := util.MkdirAll(cleanStatusDir, 0o755); err != nil {
+		slog.WarnContext(ctx, "dispatch: creating status directory", "err", err)
+
+		return fmt.Errorf("creating status directory: %w", err)
+	}
+
+	statusRoot, err := os.OpenRoot(cleanStatusDir)
+	if err != nil {
+		slog.WarnContext(ctx, "dispatch: opening status directory", "err", err)
+
+		return fmt.Errorf("opening status directory: %w", err)
+	}
+	defer statusRoot.Close()
+
+	if err := statusRoot.WriteFile("pid", fmt.Appendf(nil, "%d", os.Getpid()), 0o600); err != nil {
+		slog.WarnContext(ctx, "dispatch: writing pid file", "err", err)
+
+		return fmt.Errorf("writing pid file: %w", err)
+	}
+
+	return nil
 }

@@ -41,8 +41,8 @@ func emptyChangeReport() ChangeReport {
 // Example:
 //
 //	total := emptyChangeReport()
-//	total.Merge(rulesReport)
-//	total.Merge(skillsReport)
+//	total.Merge(ChangeReport{Created: []string{"/tmp/rule.md"}})
+//	// Effect: total.Created contains "/tmp/rule.md" and total.WrittenCount() is 1.
 func (r *ChangeReport) Merge(other ChangeReport) {
 	if r == nil {
 		return

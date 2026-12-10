@@ -1,6 +1,8 @@
 package workspace
 
 import (
+	"bytes"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -261,6 +263,55 @@ func TestNativePreCommitRejectsMissingBinaryBeforeRegistration(t *testing.T) {
 	assertNativeHookConfigAbsent(t, dotfiles)
 }
 
+func TestNativePreCommitSkipsMissingBinaryDuringEphemeralRun(t *testing.T) {
+	home, dotfiles := isolateNativeHookGit(t)
+	if err := requireNativeHookGit(t.Context()); err != nil {
+		t.Skip(err)
+	}
+
+	missing := filepath.Join(home, "missing dots")
+	t.Setenv("DOTS_BINARY", missing)
+
+	var logOutput bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(
+		slog.New(
+			slog.NewTextHandler(
+				&logOutput,
+				&slog.HandlerOptions{
+					Level: slog.LevelInfo,
+				},
+			),
+		),
+	)
+	t.Cleanup(func() {
+		slog.SetDefault(previousLogger)
+	})
+
+	t.Setenv(dotsEphemeralRunEnvKey, "1")
+	if err := SyncGlobalGitHooks(t.Context(), dotfiles, nil); err != nil {
+		t.Fatalf("expected ephemeral run with missing binary to succeed, got %v", err)
+	}
+
+	assertNativeHookConfigAbsent(t, dotfiles)
+
+	if strings.Contains(logOutput.String(), "level=WARN") {
+		t.Fatalf("expected no warning log during ephemeral skip, got: %s", logOutput.String())
+	}
+
+	if !strings.Contains(logOutput.String(), "level=INFO") {
+		t.Fatalf("expected info log during ephemeral skip, got: %s", logOutput.String())
+	}
+
+	t.Setenv(dotsEphemeralRunEnvKey, "")
+	if err := SyncGlobalGitHooks(t.Context(), dotfiles, nil); err == nil ||
+		!strings.Contains(err.Error(), missing) {
+		t.Fatalf("expected non-ephemeral sync to report the missing dots binary, got %v", err)
+	}
+
+	assertNativeHookConfigAbsent(t, dotfiles)
+}
+
 func TestNativePreCommitRejectsUnsupportedGitBeforeRegistration(t *testing.T) {
 	_, dotfiles := isolateNativeHookGit(t)
 	if err := requireNativeHookGit(t.Context()); err == nil {
@@ -315,6 +366,7 @@ func isolateNativeHookGit(t *testing.T) (string, string) {
 		"GEMINI_CLI",
 		"DOTS_BINARY",
 		"DOTS_BINARY_DIR",
+		"DOTS_EPHEMERAL_RUN",
 		"XDG_CACHE_HOME",
 	} {
 		if previous, ok := os.LookupEnv(name); ok {
@@ -349,5 +401,70 @@ func assertNativeHookConfigAbsent(t *testing.T, dotfiles string) {
 	t.Helper()
 	if _, err := os.Stat(os.Getenv("GIT_CONFIG_GLOBAL")); !os.IsNotExist(err) {
 		t.Fatalf("setup should not create a global config for %s: %v", dotfiles, err)
+	}
+}
+
+func TestStderrOnlyWarnings(t *testing.T) {
+	t.Parallel()
+
+	if !stderrOnlyWarnings(nil) {
+		t.Fatal("expected empty stderr to be treated as warnings only")
+	}
+
+	warnings := []byte("warning: safe.directory '=' not absolute\nwarning: another notice\n")
+	if !stderrOnlyWarnings(warnings) {
+		t.Fatal("expected warning-only stderr to return true")
+	}
+
+	mixed := []byte("warning: safe.directory '=' not absolute\nfatal: bad config line 1\n")
+	if stderrOnlyWarnings(mixed) {
+		t.Fatal("expected stderr containing a fatal line to return false")
+	}
+}
+
+func TestReadHookConfigIgnoresWarningsOnMissingKey(t *testing.T) {
+	_, _ = isolateNativeHookGit(t)
+	if err := os.WriteFile(
+		os.Getenv("GIT_CONFIG_GLOBAL"),
+		[]byte("[safe]\n\tdirectory = =\n"),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	var logOutput bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(
+		slog.New(
+			slog.NewTextHandler(
+				&logOutput,
+				&slog.HandlerOptions{
+					Level: slog.LevelWarn,
+				},
+			),
+		),
+	)
+	t.Cleanup(func() {
+		slog.SetDefault(previousLogger)
+	})
+
+	values, err := readHookConfig(
+		t.Context(),
+		"",
+		"--global",
+		"--includes",
+		"--get-all",
+		"core.hooksPath",
+	)
+	if err != nil {
+		t.Fatalf("readHookConfig returned unexpected error: %v", err)
+	}
+
+	if len(values) != 0 {
+		t.Fatalf("readHookConfig values = %v, want empty", values)
+	}
+
+	if strings.Contains(logOutput.String(), "level=WARN") {
+		t.Fatalf("readHookConfig logged unexpected warning: %s", logOutput.String())
 	}
 }

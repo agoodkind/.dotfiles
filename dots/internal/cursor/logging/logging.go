@@ -8,6 +8,8 @@ import (
 	"goodkind.io/.dotfiles/internal/telemetry"
 )
 
+const dotfilesLogEnvKey = "DOTFILES_LOG"
+
 var (
 	syncLogger   *telemetry.Logger
 	debugEnabled bool
@@ -16,10 +18,10 @@ var (
 // Configure initialises the package-level sync logger using DOTFILES_LOG or a default path.
 func Configure() {
 	debugEnabled = true
-	logPath := os.Getenv("DOTFILES_LOG")
+	logPath := os.Getenv(dotfilesLogEnvKey)
 	if logPath == "" {
 		logPath = filepathForCursorLog()
-		_ = os.Setenv("DOTFILES_LOG", logPath)
+		_ = os.Setenv(dotfilesLogEnvKey, logPath)
 	}
 
 	logger, err := telemetry.NewLogger(logPath)
@@ -82,10 +84,10 @@ func ensureLogger() *telemetry.Logger {
 		return syncLogger
 	}
 
-	logPath := os.Getenv("DOTFILES_LOG")
+	logPath := os.Getenv(dotfilesLogEnvKey)
 	if logPath == "" {
 		logPath = filepathForCursorLog()
-		_ = os.Setenv("DOTFILES_LOG", logPath)
+		_ = os.Setenv(dotfilesLogEnvKey, logPath)
 	}
 
 	logger, err := telemetry.NewLogger(logPath)

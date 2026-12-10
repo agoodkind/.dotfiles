@@ -44,7 +44,7 @@ func CleanupHomebrewRepair(ctx context.Context, logger *telemetry.Logger) error 
 		return nil
 	}
 
-	cacheDir := filepath.Join(os.Getenv("HOME"), "Library", "Caches", "Homebrew", "downloads")
+	cacheDir := filepath.Join(os.Getenv(homeEnvKey), "Library", "Caches", "Homebrew", "downloads")
 	if matches, err := filepath.Glob(filepath.Join(cacheDir, "*.incomplete")); err == nil &&
 		len(matches) > 0 {
 		relPaths := make([]string, 0, len(matches))

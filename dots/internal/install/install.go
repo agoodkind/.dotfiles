@@ -40,6 +40,7 @@ type pendingGitConfig struct {
 type installFlag string
 
 const (
+	homeEnvKey                       = "HOME"
 	flagHelp             installFlag = "--help"
 	flagHelpShort        installFlag = "-h"
 	flagUseDefaults      installFlag = "--use-defaults"
@@ -56,7 +57,7 @@ const (
 
 // Run executes the dotfiles install workflow with the given arguments.
 func Run(ctx context.Context, args ...string) error {
-	logPath := filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles", "install.log")
+	logPath := filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", "install.log")
 	logger, err := telemetry.NewLogger(logPath)
 	if err != nil {
 		slog.WarnContext(ctx, "creating logger", "err", err)
@@ -239,8 +240,15 @@ func parseInstallArgs(args []string) (bool, sync.Options, bool, error) {
 }
 
 func createSocketDir() error {
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		slog.Warn("resolving home directory for socket dir", "err", err)
+
+		return fmt.Errorf("resolving home directory: %w", err)
+	}
+
 	if err := os.MkdirAll(
-		filepath.Clean(filepath.Join(os.Getenv("HOME"), ".ssh", "sockets")),
+		filepath.Clean(filepath.Join(homeDir, ".ssh", "sockets")),
 		0o700,
 	); err != nil {
 		slog.Warn("creating socket directory", "err", err)
@@ -526,7 +534,14 @@ func primePrivilegeCredentials(ctx context.Context) {
 }
 
 func acquireInstallLock(ctx context.Context) (*os.File, func(), bool, error) {
-	cacheDir := filepath.Clean(filepath.Join(os.Getenv("HOME"), ".cache"))
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		slog.WarnContext(ctx, "resolving home directory for install lock", "err", err)
+
+		return nil, nil, false, fmt.Errorf("resolving home directory: %w", err)
+	}
+
+	cacheDir := filepath.Clean(filepath.Join(homeDir, ".cache"))
 	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
 		slog.WarnContext(ctx, "creating cache directory for install lock", "err", err)
 		return nil, nil, false, fmt.Errorf("creating cache directory: %w", err)
@@ -866,7 +881,11 @@ func pendingValue(pending *pendingGitConfig, read func(pendingGitConfig) string)
 }
 
 func sshPublicKeyCandidates() []string {
-	home := os.Getenv("HOME")
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+
 	defaultKey := filepath.Join(home, ".ssh", "id_ed25519.pub")
 	candidates := make([]string, 0, 4)
 	seen := make(map[string]struct{})
@@ -891,7 +910,7 @@ func sshPublicKeyCandidates() []string {
 }
 
 func displayPath(path string) string {
-	home := os.Getenv("HOME")
+	home := os.Getenv(homeEnvKey)
 	if home != "" && strings.HasPrefix(path, home+"/") {
 		return "~/" + strings.TrimPrefix(path, home+"/")
 	}
@@ -904,5 +923,5 @@ func dotfilesRoot() string {
 		return value
 	}
 
-	return filepath.Join(os.Getenv("HOME"), ".dotfiles")
+	return filepath.Join(os.Getenv(homeEnvKey), ".dotfiles")
 }

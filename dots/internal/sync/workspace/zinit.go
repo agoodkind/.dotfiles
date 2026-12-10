@@ -40,7 +40,13 @@ var (
 //	}
 func CleanupZinitCompletions(ctx context.Context, logger *telemetry.Logger) error {
 	slog.InfoContext(ctx, "workspace: CleanupZinitCompletions")
-	completionsDir := filepath.Join(os.Getenv("HOME"), ".local", "share", "zinit", "completions")
+	completionsDir := filepath.Join(
+		os.Getenv(homeEnvKey),
+		".local",
+		"share",
+		"zinit",
+		"completions",
+	)
 	entries, err := os.ReadDir(completionsDir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -123,7 +129,7 @@ func zinitUpdateExitFromOutput(output string) (int, bool) {
 }
 
 func defaultZinitPluginsDir() string {
-	return filepath.Join(os.Getenv("HOME"), ".local", "share", "zinit", "plugins")
+	return filepath.Join(os.Getenv(homeEnvKey), ".local", "share", "zinit", "plugins")
 }
 
 func verifyZinitPlugins(ctx context.Context, pluginsDir string, logger *telemetry.Logger) error {

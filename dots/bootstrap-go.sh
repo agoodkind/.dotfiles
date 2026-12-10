@@ -104,15 +104,29 @@ with_lock() {
     ) 9>"$lockfile"
 }
 
-# required_go_version prints the version from the `go X.Y[.Z]` directive in
-# dots/go.mod (e.g. 1.26.3), or an empty string when it cannot be read.
+# required_go_version prints the Go version required by dots/go.mod, taking the
+# newer of the `go X.Y[.Z]` and `toolchain goX.Y[.Z]` directives (e.g. 1.27.5),
+# or an empty string when neither can be read.
 required_go_version() {
     local gomod="$DOTDOTFILES/dots/go.mod"
     if [ ! -f "$gomod" ]; then
         echo ""
         return
     fi
-    sed -n 's/^go \([0-9][0-9.]*\).*/\1/p' "$gomod" | head -n 1
+    local go_version
+    local toolchain_version
+    go_version="$(
+        sed -n '/^go [0-9]/{s/^go \([0-9][0-9.]*\).*/\1/p;q;}' "$gomod"
+    )"
+    toolchain_version="$(
+        sed -n '/^toolchain go[0-9]/{s/^toolchain go\([0-9][0-9.]*\).*/\1/p;q;}' \
+            "$gomod"
+    )"
+    if [ -n "$toolchain_version" ] && go_version_ge "$toolchain_version" "$go_version"; then
+        echo "$toolchain_version"
+        return
+    fi
+    echo "$go_version"
 }
 
 # current_go_version prints the numeric version (e.g. 1.22.7) of the given go
@@ -358,6 +372,21 @@ download_file() {
     done
 }
 
+# parse_go_dl_version prints the first Go release version from a go.dev
+# `?mode=json` response file, handling both pretty-printed and compact JSON.
+parse_go_dl_version() {
+    local versions_json="$1"
+    awk '
+        match($0, /"version"[ \t]*:[ \t]*"go[0-9][^"]*"/) {
+            matched = substr($0, RSTART, RLENGTH)
+            sub(/^"version"[ \t]*:[ \t]*"/, "", matched)
+            sub(/"$/, "", matched)
+            print matched
+            exit
+        }
+    ' "$versions_json"
+}
+
 fetch_go_version() {
     local tmpdir
     local versions_json
@@ -371,7 +400,7 @@ fetch_go_version() {
         return
     fi
 
-    if ! require_tools mktemp sed; then
+    if ! require_tools mktemp awk; then
         default_go_bootstrap_version
         return
     fi
@@ -380,7 +409,7 @@ fetch_go_version() {
     versions_json="$tmpdir/go-versions.json"
 
     if download_file "https://go.dev/dl/?mode=json" "$versions_json"; then
-        first_version="$(sed -n 's/.*"version":"\(go[0-9][^\"]*\)".*/\1/p' "$versions_json" | head -n 1)"
+        first_version="$(parse_go_dl_version "$versions_json")"
         rm -rf "$tmpdir"
         if [ -n "$first_version" ]; then
             os="$(uname -s)"
@@ -563,7 +592,7 @@ run_dots_go_command() {
         return 1
     fi
 
-    GOTOOLCHAIN="$(dots_go_toolchain)" GO111MODULE=on GOWORK=off \
+    DOTS_EPHEMERAL_RUN=1 GOTOOLCHAIN="$(dots_go_toolchain)" GO111MODULE=on GOWORK=off \
         dots_without_git_env \
         "$GO_BINARY" run -C "$DOTDOTFILES/dots" -buildvcs=false ./cmd/dots "$command" "$@"
 }

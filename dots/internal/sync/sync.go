@@ -24,6 +24,7 @@ import (
 	"goodkind.io/.dotfiles/internal/sync/tools"
 	"goodkind.io/.dotfiles/internal/sync/workspace"
 	"goodkind.io/.dotfiles/internal/telemetry"
+	"goodkind.io/.dotfiles/internal/util"
 )
 
 // Options controls which phases and checks the sync pipeline performs.
@@ -38,6 +39,11 @@ type Options struct {
 	UseDefaults    bool
 	StrictMode     bool
 }
+
+const (
+	dotfilesEnvKey    = "DOTDOTFILES"
+	dotfilesLogEnvKey = "DOTFILES_LOG"
+)
 
 var commandLogger *telemetry.Logger
 
@@ -57,7 +63,7 @@ func Run(ctx context.Context, options Options) error {
 		runner.SetLogger(nil)
 	}()
 	runner.SetLogger(commandLogger)
-	_ = os.Setenv("DOTFILES_LOG", logPath)
+	_ = os.Setenv(dotfilesLogEnvKey, logPath)
 
 	notify := newNotifier(ctx, logger, logPath)
 	worktreeLayout, isWorktree := forceWorktreeDryRun(ctx, dotfiles, &options, logger)
@@ -184,32 +190,39 @@ func newNotifier(
 }
 
 func resolveDotfilesEnv() string {
-	dotfiles := os.Getenv("DOTDOTFILES")
+	dotfiles := os.Getenv(dotfilesEnvKey)
 	if dotfiles == "" {
 		dotfiles = filepath.Join(os.Getenv("HOME"), ".dotfiles")
 	}
 
-	_ = os.Setenv("DOTDOTFILES", dotfiles)
+	_ = os.Setenv(dotfilesEnvKey, dotfiles)
 	repository.LoadOverrides()
 
 	return dotfiles
 }
 
 func openSyncLogger() (*telemetry.Logger, string, error) {
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		slog.Error("sync: openSyncLogger: resolving home directory", "err", err)
+
+		return nil, "", fmt.Errorf("resolving home directory: %w", err)
+	}
+
 	if err := os.MkdirAll(
-		filepath.Clean(filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles")),
+		filepath.Clean(filepath.Join(homeDir, ".cache", "dotfiles")),
 		0o755,
 	); err != nil {
 		slog.Error("sync: openSyncLogger: creating cache directory", "err", err)
 		return nil, "", fmt.Errorf("creating dotfiles cache directory: %w", err)
 	}
 
-	logPath := os.Getenv("DOTFILES_LOG")
+	logPath := os.Getenv(dotfilesLogEnvKey)
 	if logPath == "" {
-		logPath = filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles", "sync.log")
+		logPath = filepath.Join(homeDir, ".cache", "dotfiles", "sync.log")
 	}
 
-	if err := os.MkdirAll(filepath.Dir(filepath.Clean(logPath)), 0o755); err != nil {
+	if err := util.MkdirAll(filepath.Dir(filepath.Clean(logPath)), 0o755); err != nil {
 		slog.Error("sync: openSyncLogger: creating log directory", "err", err)
 		return nil, "", fmt.Errorf("creating log directory: %w", err)
 	}
@@ -224,14 +237,16 @@ func openSyncLogger() (*telemetry.Logger, string, error) {
 }
 
 func acquireSyncLock(ctx context.Context, logger *telemetry.Logger) (*os.File, int, bool, error) {
-	if err := os.MkdirAll(
-		filepath.Clean(filepath.Join(os.Getenv("HOME"), ".cache")),
-		0o755,
-	); err != nil {
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		return nil, 0, false, fmt.Errorf("resolving home directory: %w", err)
+	}
+
+	if err := os.MkdirAll(filepath.Clean(filepath.Join(homeDir, ".cache")), 0o755); err != nil {
 		return nil, 0, false, fmt.Errorf("creating cache directory: %w", err)
 	}
 
-	lockPath := filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles_sync.flock")
+	lockPath := filepath.Join(homeDir, ".cache", "dotfiles_sync.flock")
 	lockFile, err := os.OpenFile(filepath.Clean(lockPath), os.O_CREATE|os.O_RDWR, 0o666)
 	if err != nil {
 		return nil, 0, false, fmt.Errorf("opening sync lock file: %w", err)
@@ -362,16 +377,6 @@ func runConfigSteps(
 		return err
 	}
 
-	if err := step(
-		"Configuring global git hooks",
-		false,
-		func(ctx context.Context) error {
-			return workspace.SyncGlobalGitHooks(ctx, dotfiles, logger)
-		},
-	); err != nil {
-		return err
-	}
-
 	return nil
 }
 
@@ -478,6 +483,18 @@ func runUpdateSteps(
 	return nil
 }
 
+func runGlobalGitHooksStep(dotfiles string, logger *telemetry.Logger, step syncStep) error {
+	return step(
+		"Configuring global git hooks",
+		false,
+		func(ctx context.Context) error {
+			toolchain.New(toolchain.NewRealDeps()).EnsureBootstrapPathEntries()
+
+			return workspace.SyncGlobalGitHooks(ctx, dotfiles, logger)
+		},
+	)
+}
+
 func runZinitSteps(options Options, logger *telemetry.Logger, step syncStep) error {
 	if err := step(
 		"Installing zinit",
@@ -505,6 +522,10 @@ func runZinitSteps(options Options, logger *telemetry.Logger, step syncStep) err
 }
 
 func runCompilationSteps(dotfiles string, logger *telemetry.Logger, step syncStep) error {
+	if err := runGlobalGitHooksStep(dotfiles, logger, step); err != nil {
+		return err
+	}
+
 	if err := step(
 		"Compiling zsh files",
 		false,

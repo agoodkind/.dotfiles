@@ -4,7 +4,9 @@ package uninstall
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -27,6 +29,7 @@ var uninstallLogger *telemetry.Logger
 type uninstallFlag string
 
 const (
+	homeEnvKey                      = "HOME"
 	flagPurgePackages uninstallFlag = "--purge-packages"
 	flagHelp          uninstallFlag = "--help"
 	flagHelpShort     uninstallFlag = "-h"
@@ -34,7 +37,7 @@ const (
 
 // Run executes the dotfiles uninstall workflow with the given arguments.
 func Run(ctx context.Context, args ...string) error {
-	logPath := filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles", "uninstall.log")
+	logPath := filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", "uninstall.log")
 	logger, err := telemetry.NewLogger(logPath)
 	if err != nil {
 		return fmt.Errorf("creating uninstall logger: %w", err)
@@ -101,7 +104,7 @@ func runUninstall(ctx context.Context, purgePackages bool) error {
 
 	dotfiles := os.Getenv("DOTDOTFILES")
 	if dotfiles == "" {
-		dotfiles = filepath.Join(os.Getenv("HOME"), ".dotfiles")
+		dotfiles = filepath.Join(os.Getenv(homeEnvKey), ".dotfiles")
 	}
 
 	if err := removeHomeSymlinks(ctx, dotfiles); err != nil {
@@ -175,41 +178,59 @@ func promptYesNo(ctx context.Context, prompt string) bool {
 
 func removeHomeSymlinks(ctx context.Context, dotfiles string) error {
 	logInfo(ctx, "Removing home directory symlinks...")
-	homeDir := filepath.Join(dotfiles, "home")
-	if _, err := os.Stat(filepath.Clean(homeDir)); err != nil {
-		if os.IsNotExist(err) {
+	userHome, err := os.UserHomeDir()
+	if err != nil {
+		slog.WarnContext(ctx, "uninstall: resolving home directory", slog.Any("error", err))
+
+		return fmt.Errorf("resolving home directory: %w", err)
+	}
+
+	dotfilesRoot, err := os.OpenRoot(filepath.Clean(dotfiles))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
 
-		slog.WarnContext(ctx, "uninstall: stat home symlinks dir", slog.Any("error", err))
+		slog.WarnContext(ctx, "uninstall: open dotfiles dir", slog.Any("error", err))
+
+		return fmt.Errorf("opening dotfiles directory: %w", err)
+	}
+	defer dotfilesRoot.Close()
+
+	homeRoot, err := dotfilesRoot.OpenRoot("home")
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+
+		slog.WarnContext(ctx, "uninstall: open home symlinks dir", slog.Any("error", err))
 
 		return fmt.Errorf("checking home symlinks directory: %w", err)
 	}
+	defer homeRoot.Close()
 
-	if err := filepath.WalkDir(
-		filepath.Clean(homeDir),
-		func(path string, entry os.DirEntry, err error) error {
+	homeDir := filepath.Join(dotfiles, "home")
+	if err := fs.WalkDir(
+		homeRoot.FS(),
+		".",
+		func(relPath string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				slog.WarnContext(ctx, "uninstall: walking home dir entry", slog.Any("error", err))
-				return fmt.Errorf("walking %s: %w", path, err)
+
+				return fmt.Errorf("walking %s: %w", filepath.Join(homeDir, relPath), err)
 			}
 
 			if entry.IsDir() {
 				return nil
 			}
 
-			relative, err := filepath.Rel(homeDir, path)
-			if err != nil {
-				slog.WarnContext(ctx, "uninstall: computing relative path", slog.Any("error", err))
-				return fmt.Errorf("computing relative path for %s: %w", path, err)
-			}
-
-			target := filepath.Join(os.Getenv("HOME"), relative)
+			target := filepath.Join(userHome, filepath.FromSlash(relPath))
 
 			return removeDotfilesSymlink(ctx, target, dotfiles)
 		},
 	); err != nil {
 		slog.WarnContext(ctx, "uninstall: walk home dir", slog.Any("error", err))
+
 		return fmt.Errorf("walking home dir %s: %w", homeDir, err)
 	}
 
@@ -218,7 +239,7 @@ func removeHomeSymlinks(ctx context.Context, dotfiles string) error {
 
 func removeCursorConfig(ctx context.Context, dotfiles string) {
 	logInfo(ctx, "Removing Cursor configuration...")
-	cursorDir := filepath.Join(os.Getenv("HOME"), ".cursor")
+	cursorDir := filepath.Join(os.Getenv(homeEnvKey), ".cursor")
 	removeDotfilesSymlinksInDir(ctx, filepath.Join(cursorDir, "commands"), dotfiles)
 	removeDotfilesSymlinksInDir(ctx, filepath.Join(cursorDir, "skills"), dotfiles)
 	removeDotfilesSymlinksInDir(ctx, filepath.Join(cursorDir, "rules"), dotfiles)
@@ -226,7 +247,7 @@ func removeCursorConfig(ctx context.Context, dotfiles string) {
 
 func removeClaudeConfig(ctx context.Context, dotfiles string) {
 	logInfo(ctx, "Removing Claude configuration...")
-	claudeDir := filepath.Join(os.Getenv("HOME"), ".claude")
+	claudeDir := filepath.Join(os.Getenv(homeEnvKey), ".claude")
 	removeDotfilesSymlinksInDir(ctx, filepath.Join(claudeDir, "commands"), dotfiles)
 	removeDotfilesSymlinksInDir(ctx, filepath.Join(claudeDir, "skills"), dotfiles)
 	removeDotfilesSymlinksInDir(ctx, filepath.Join(claudeDir, "rules"), dotfiles)
@@ -235,8 +256,8 @@ func removeClaudeConfig(ctx context.Context, dotfiles string) {
 
 func removeCodexConfig(ctx context.Context, dotfiles string) {
 	logInfo(ctx, "Removing Codex configuration...")
-	agentsDir := filepath.Join(os.Getenv("HOME"), ".agents")
-	codexDir := filepath.Join(os.Getenv("HOME"), ".codex")
+	agentsDir := filepath.Join(os.Getenv(homeEnvKey), ".agents")
+	codexDir := filepath.Join(os.Getenv(homeEnvKey), ".codex")
 	removeDotfilesSymlinksInDir(ctx, filepath.Join(agentsDir, "skills"), dotfiles)
 	removeDotfilesSymlinksInDir(ctx, filepath.Join(codexDir, "skills"), dotfiles)
 	_ = removeManagedSkillDirs(filepath.Join(agentsDir, "skills"), "cursor-command-")
@@ -247,7 +268,7 @@ func removeCodexConfig(ctx context.Context, dotfiles string) {
 
 func removeGeminiConfig(ctx context.Context) {
 	logInfo(ctx, "Removing Gemini configuration...")
-	geminiDir := filepath.Join(os.Getenv("HOME"), ".gemini")
+	geminiDir := filepath.Join(os.Getenv(homeEnvKey), ".gemini")
 	_ = removeGeneratedFileIfManaged(filepath.Join(geminiDir, "GEMINI.md"))
 }
 
@@ -257,7 +278,7 @@ func removeCopilotConfig(ctx context.Context, dotfiles string) {
 	removeDotfilesSymlinksInDir(ctx, filepath.Join(githubDir, "skills"), dotfiles)
 	removeDotfilesSymlinksInDir(
 		ctx,
-		filepath.Join(os.Getenv("HOME"), ".copilot", "skills"),
+		filepath.Join(os.Getenv(homeEnvKey), ".copilot", "skills"),
 		dotfiles,
 	)
 	_ = removeGeneratedFileIfManaged(filepath.Join(dotfiles, "AGENTS.md"))
@@ -295,24 +316,29 @@ func removeCacheFiles() {
 		"dotfiles_dispatch.log",
 		"dotfiles_weekly_update",
 	} {
-		_ = removeIfExists(filepath.Join(os.Getenv("HOME"), ".cache", name))
+		_ = removeIfExists(filepath.Join(os.Getenv(homeEnvKey), ".cache", name))
 	}
 
-	_ = removeIfExists(filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles_dispatch.lock"))
+	_ = removeIfExists(filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles_dispatch.lock"))
 
 	for _, name := range []string{
 		"dispatch.flock",
 		"dispatch.log",
 		"weekly_update",
 	} {
-		_ = removeIfExists(filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles", name))
+		_ = removeIfExists(filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", name))
 	}
 
-	_ = removeIfExists(filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles", "dispatch.lock"))
+	_ = removeIfExists(filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", "dispatch.lock"))
 }
 
 func removeHushlogin(ctx context.Context) {
-	hush := filepath.Join(os.Getenv("HOME"), ".hushlogin")
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+
+	hush := filepath.Join(homeDir, ".hushlogin")
 	if _, err := os.Stat(filepath.Clean(hush)); err == nil {
 		if promptYesNo(ctx, "Remove .hushlogin (show login message)? (y/n) ") {
 			_ = removeIfExists(hush)
@@ -321,10 +347,15 @@ func removeHushlogin(ctx context.Context) {
 }
 
 func removeBackups(ctx context.Context, dotfiles string) {
-	backupsDir := filepath.Join(dotfiles, "backups")
-	if _, err := os.Stat(filepath.Clean(backupsDir)); err == nil {
+	dotfilesRoot, err := os.OpenRoot(filepath.Clean(dotfiles))
+	if err != nil {
+		return
+	}
+	defer dotfilesRoot.Close()
+
+	if _, err := dotfilesRoot.Stat("backups"); err == nil {
 		if promptYesNo(ctx, "Remove backups directory? (y/n) ") {
-			_ = removeIfExists(backupsDir)
+			_ = dotfilesRoot.RemoveAll("backups")
 		}
 	}
 }
@@ -497,7 +528,22 @@ func removeSnapPackages(ctx context.Context, lists *packageLists) error {
 }
 
 func removeDotfilesSymlink(ctx context.Context, target string, dotfiles string) error {
-	fi, err := os.Lstat(filepath.Clean(target))
+	cleanTarget := filepath.Clean(target)
+	parentRoot, err := os.OpenRoot(filepath.Dir(cleanTarget))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+
+		slog.WarnContext(ctx, "Failed to open symlink parent directory", "err", err)
+		uninstallLogger.WarnContextWithErr(ctx, "Failed to open symlink parent directory", err)
+
+		return fmt.Errorf("open target directory: %w", err)
+	}
+	defer parentRoot.Close()
+
+	baseName := filepath.Base(cleanTarget)
+	fi, err := parentRoot.Lstat(baseName)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil
@@ -513,7 +559,7 @@ func removeDotfilesSymlink(ctx context.Context, target string, dotfiles string) 
 		return fmt.Errorf("not a symlink")
 	}
 
-	link, err := os.Readlink(target)
+	link, err := parentRoot.Readlink(baseName)
 	if err != nil {
 		return fmt.Errorf("reading symlink %s: %w", target, err)
 	}
@@ -526,7 +572,7 @@ func removeDotfilesSymlink(ctx context.Context, target string, dotfiles string) 
 	cleanLink := filepath.Clean(link)
 	if cleanLink == dotfilesRoot ||
 		strings.HasPrefix(cleanLink, dotfilesRoot+string(filepath.Separator)) {
-		if err := os.Remove(filepath.Clean(target)); err != nil {
+		if err := parentRoot.Remove(baseName); err != nil {
 			slog.WarnContext(ctx, "Failed to remove dotfiles symlink", "err", err)
 			uninstallLogger.WarnContextWithErr(ctx, "Failed to remove dotfiles symlink", err)
 
@@ -556,7 +602,21 @@ func removeDotfilesSymlinksInDir(ctx context.Context, dir string, dotfiles strin
 
 func removeGeneratedFileIfManaged(path string) error {
 	slog.Info("uninstall: removeGeneratedFileIfManaged")
-	content, err := os.ReadFile(filepath.Clean(path))
+	cleanPath := filepath.Clean(path)
+	parentRoot, err := os.OpenRoot(filepath.Dir(cleanPath))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+
+		slog.Error("uninstall: removeGeneratedFileIfManaged", "err", err)
+
+		return fmt.Errorf("open parent directory: %w", err)
+	}
+	defer parentRoot.Close()
+
+	baseName := filepath.Base(cleanPath)
+	content, err := parentRoot.ReadFile(baseName)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil
@@ -571,7 +631,7 @@ func removeGeneratedFileIfManaged(path string) error {
 		return nil
 	}
 
-	if err := os.Remove(filepath.Clean(path)); err != nil {
+	if err := parentRoot.Remove(baseName); err != nil {
 		return fmt.Errorf("removing file %s: %w", path, err)
 	}
 
@@ -609,6 +669,18 @@ func removeGeneratedFilesIfManaged(dir string, suffix string) error {
 
 func removeManagedSkillDirs(dir string, managedPrefix string) error {
 	slog.Info("uninstall: removeManagedSkillDirs")
+	dirRoot, err := os.OpenRoot(filepath.Clean(dir))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+
+		slog.Error("uninstall: removeManagedSkillDirs", "err", err)
+
+		return fmt.Errorf("open dir: %w", err)
+	}
+	defer dirRoot.Close()
+
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -629,8 +701,8 @@ func removeManagedSkillDirs(dir string, managedPrefix string) error {
 			continue
 		}
 
-		skillPath := filepath.Join(dir, entry.Name(), "SKILL.md")
-		content, readErr := os.ReadFile(filepath.Clean(skillPath))
+		skillPath := filepath.Join(entry.Name(), "SKILL.md")
+		content, readErr := dirRoot.ReadFile(skillPath)
 		if readErr != nil {
 			continue
 		}
@@ -639,7 +711,7 @@ func removeManagedSkillDirs(dir string, managedPrefix string) error {
 			continue
 		}
 
-		if err := os.RemoveAll(filepath.Clean(filepath.Join(dir, entry.Name()))); err != nil {
+		if err := dirRoot.RemoveAll(entry.Name()); err != nil {
 			return fmt.Errorf("removing skill directory: %w", err)
 		}
 	}
@@ -649,7 +721,21 @@ func removeManagedSkillDirs(dir string, managedPrefix string) error {
 
 func removeIfExists(path string) error {
 	slog.Info("uninstall: removeIfExists")
-	if _, err := os.Stat(filepath.Clean(path)); err != nil {
+	cleanPath := filepath.Clean(path)
+	parentRoot, err := os.OpenRoot(filepath.Dir(cleanPath))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+
+		slog.Error("uninstall: removeIfExists", "err", err)
+
+		return fmt.Errorf("open parent dir: %w", err)
+	}
+	defer parentRoot.Close()
+
+	baseName := filepath.Base(cleanPath)
+	if _, err := parentRoot.Stat(baseName); err != nil {
 		if os.IsNotExist(err) {
 			return nil
 		}
@@ -659,7 +745,7 @@ func removeIfExists(path string) error {
 		return fmt.Errorf("stat path: %w", err)
 	}
 
-	if err := os.RemoveAll(filepath.Clean(path)); err != nil {
+	if err := parentRoot.RemoveAll(baseName); err != nil {
 		return fmt.Errorf("removing path %s: %w", path, err)
 	}
 

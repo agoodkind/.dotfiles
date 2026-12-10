@@ -4,6 +4,8 @@ package zwc
 import (
 	"context"
 	"fmt"
+	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,20 +22,33 @@ func Recompile(ctx context.Context, dotfiles string, dispatchLogger *telemetry.L
 		return nil
 	}
 
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		slog.WarnContext(ctx, "zwc: resolving home directory", "err", err)
+
+		return fmt.Errorf("resolving home directory: %w", err)
+	}
+
 	dirs := []string{
 		filepath.Join(dotfiles, "zshrc"),
 		util.ZinitDir(),
 		filepath.Join(dotfiles, "home"),
 		filepath.Join(dotfiles, "bin"),
-		filepath.Join(os.Getenv("HOME"), ".local", "share", "zinit", "plugins"),
-		filepath.Join(os.Getenv("HOME"), ".local", "share", "zinit", "snippets"),
+		filepath.Join(homeDir, ".local", "share", "zinit", "plugins"),
+		filepath.Join(homeDir, ".local", "share", "zinit", "snippets"),
 	}
 	compiled := 0
 
 	for _, dir := range dirs {
-		_ = filepath.WalkDir(
-			filepath.Clean(dir),
-			func(path string, entry os.DirEntry, walkErr error) error {
+		root, openErr := os.OpenRoot(filepath.Clean(dir))
+		if openErr != nil {
+			continue
+		}
+
+		_ = fs.WalkDir(
+			root.FS(),
+			".",
+			func(relPath string, entry fs.DirEntry, walkErr error) error {
 				if walkErr != nil {
 					return walkErr
 				}
@@ -42,6 +57,7 @@ func Recompile(ctx context.Context, dotfiles string, dispatchLogger *telemetry.L
 					return nil
 				}
 
+				path := filepath.Join(dir, filepath.FromSlash(relPath))
 				if !strings.HasSuffix(path, ".zsh") && filepath.Base(path) != ".zshrc" {
 					return nil
 				}
@@ -62,6 +78,7 @@ func Recompile(ctx context.Context, dotfiles string, dispatchLogger *telemetry.L
 				return nil
 			},
 		)
+		_ = root.Close()
 	}
 
 	dispatchLogger.InfoContext(ctx, fmt.Sprintf("compiled %d file(s)", compiled))

@@ -30,6 +30,7 @@ import (
 type installMethod string
 
 const (
+	homeEnvKey                               = "HOME"
 	installMethodScript        installMethod = "script"
 	installMethodCargo         installMethod = "cargo"
 	installMethodGitHubRelease installMethod = "github-release"
@@ -341,7 +342,7 @@ func cargoBinDirs() []string {
 		dirs = append(dirs, filepath.Join(cargoHome, "bin"))
 	}
 
-	if home := os.Getenv("HOME"); home != "" {
+	if home := os.Getenv(homeEnvKey); home != "" {
 		dirs = append(dirs, filepath.Join(home, ".cargo", "bin"))
 	}
 
@@ -371,7 +372,21 @@ func installToolFromScript(
 		return err
 	}
 	defer os.Remove(scriptPath)
-	localBin := filepath.Join(os.Getenv("HOME"), ".local", "bin")
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		slog.WarnContext(
+			ctx,
+			"tools: installToolFromScript home dir failed",
+			"name",
+			name,
+			"err",
+			err,
+		)
+
+		return fmt.Errorf("resolving home directory for %s: %w", name, err)
+	}
+
+	localBin := filepath.Join(homeDir, ".local", "bin")
 	if err := os.MkdirAll(localBin, 0o755); err != nil {
 		slog.WarnContext(
 			ctx,
@@ -397,7 +412,7 @@ func installToolFromScript(
 
 func expandScriptArgs(args []string) []string {
 	expandedArgs := make([]string, 0, len(args))
-	home := os.Getenv("HOME")
+	home := os.Getenv(homeEnvKey)
 
 	for _, arg := range args {
 		expandedArg := strings.ReplaceAll(arg, "${HOME}", home)
@@ -534,6 +549,10 @@ func fetchLatestRelease(ctx context.Context, repo string) (githubRelease, error)
 // Example:
 //
 //	tag, err := tools.LatestReleaseTag(ctx, "zdharma-continuum/zinit")
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(tag) // "v3.14.0"
 func LatestReleaseTag(ctx context.Context, repo string) (string, error) {
 	release, err := fetchLatestRelease(ctx, repo)
 	if err != nil {
@@ -627,17 +646,7 @@ func installToolArtifact(
 
 		return nil
 	case strings.HasSuffix(artifactPath, ".gz") && !strings.Contains(artifactPath, ".tar"):
-		binPath := filepath.Join(os.Getenv("HOME"), ".local", "bin", tool)
-		if err := os.MkdirAll(filepath.Dir(filepath.Clean(binPath)), 0o755); err != nil {
-			slog.WarnContext(ctx, "tools: installToolArtifact mkdir bin failed", "err", err)
-			return fmt.Errorf("creating bin directory: %w", err)
-		}
-
-		if err := decompressGzipBinary(artifactPath, binPath); err != nil {
-			return err
-		}
-
-		return nil
+		return installGzipToolArtifact(ctx, tool, artifactPath)
 	case strings.HasSuffix(
 		artifactPath,
 		".zip",
@@ -697,6 +706,24 @@ func installToolArtifact(
 	}
 }
 
+func installGzipToolArtifact(ctx context.Context, tool, artifactPath string) error {
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		slog.WarnContext(ctx, "tools: installToolArtifact home dir failed", "err", err)
+
+		return fmt.Errorf("resolving home directory: %w", err)
+	}
+
+	binPath := filepath.Join(homeDir, ".local", "bin", tool)
+	if err := os.MkdirAll(filepath.Dir(filepath.Clean(binPath)), 0o755); err != nil {
+		slog.WarnContext(ctx, "tools: installToolArtifact mkdir bin failed", "err", err)
+
+		return fmt.Errorf("creating bin directory: %w", err)
+	}
+
+	return decompressGzipBinary(artifactPath, binPath)
+}
+
 func decompressGzipBinary(source, destination string) error {
 	slog.Info("tools: decompressGzipBinary")
 	input, err := os.Open(source)
@@ -733,7 +760,14 @@ func decompressGzipBinary(source, destination string) error {
 }
 
 func installFromDir(tool, dir string) error {
-	targetDir := filepath.Join(os.Getenv("HOME"), ".local", "bin")
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		slog.Warn("tools: installFromDir home dir failed", "err", err)
+
+		return fmt.Errorf("resolving home directory: %w", err)
+	}
+
+	targetDir := filepath.Join(homeDir, ".local", "bin")
 	if err := os.MkdirAll(filepath.Clean(targetDir), 0o755); err != nil {
 		slog.Warn("tools: installFromDir mkdir failed", "err", err)
 		return fmt.Errorf("creating target directory: %w", err)
@@ -841,13 +875,24 @@ func copyExecutable(src, dst string) error {
 		return fmt.Errorf("reading executable %s: %w", src, err)
 	}
 
-	if err := os.WriteFile(cleanDst, payload, 0o600); err != nil {
+	dstRoot, err := os.OpenRoot(filepath.Dir(cleanDst))
+	if err != nil {
+		slog.Warn("tools: copyExecutable open destination dir failed", "err", err)
+
+		return fmt.Errorf("opening destination directory for %s: %w", dst, err)
+	}
+	defer dstRoot.Close()
+
+	baseName := filepath.Base(cleanDst)
+	if err := dstRoot.WriteFile(baseName, payload, 0o600); err != nil {
 		slog.Warn("tools: copyExecutable write failed", "err", err)
+
 		return fmt.Errorf("writing executable %s: %w", dst, err)
 	}
 
-	if err := os.Chmod(cleanDst, 0o755); err != nil {
+	if err := dstRoot.Chmod(baseName, 0o755); err != nil {
 		slog.Warn("tools: copyExecutable chmod failed", "err", err)
+
 		return fmt.Errorf("setting permissions on %s: %w", dst, err)
 	}
 

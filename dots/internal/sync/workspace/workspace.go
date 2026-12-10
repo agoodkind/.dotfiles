@@ -16,13 +16,15 @@ import (
 	"goodkind.io/.dotfiles/internal/telemetry"
 )
 
+const homeEnvKey = "HOME"
+
 // xdgDataDir returns the XDG_DATA_HOME directory, falling back to ~/.local/share.
 func xdgDataDir() string {
 	if v := os.Getenv("XDG_DATA_HOME"); v != "" {
 		return v
 	}
 
-	return filepath.Join(os.Getenv("HOME"), ".local", "share")
+	return filepath.Join(os.Getenv(homeEnvKey), ".local", "share")
 }
 
 // xdgStateDir returns the XDG_STATE_HOME directory, falling back to ~/.local/state.
@@ -31,13 +33,19 @@ func xdgStateDir() string {
 		return v
 	}
 
-	return filepath.Join(os.Getenv("HOME"), ".local", "state")
+	return filepath.Join(os.Getenv(homeEnvKey), ".local", "state")
 }
 
 // LinkDotfiles creates symlinks in the home directory for each file in the dotfiles home/ directory.
 func LinkDotfiles(ctx context.Context, dotfiles string, logger *telemetry.Logger) error {
 	slog.InfoContext(ctx, "workspace: LinkDotfiles")
-	homeDir := os.Getenv("HOME")
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		slog.WarnContext(ctx, "workspace: resolving home directory", "err", err)
+
+		return fmt.Errorf("resolving home directory: %w", err)
+	}
+
 	backupPath := filepath.Join(
 		xdgDataDir(),
 		"dots",
