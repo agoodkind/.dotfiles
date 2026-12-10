@@ -26,7 +26,7 @@ const (
 	minimumGitMajor            = 2
 	minimumGitMinor            = 54
 	gitSourceVersion           = "2.56.1"
-	gitSourceTarballURL        = "https://mirrors.edge.kernel.org/pub/software/scm/git/git-2.56.1.tar.xz"
+	gitSourceTarballURL        = "https://www.kernel.org/pub/software/scm/git/git-2.56.1.tar.xz"
 	gitSourceTarballSHA256     = "f0b0bf89264b9bd2e1c640363e7529643989da76281600473c50745cd34a607f"
 	gitSourceInstallPrefix     = "/usr/local"
 	gitSourceDownloadTimeout   = 5 * time.Minute
