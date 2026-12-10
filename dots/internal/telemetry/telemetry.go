@@ -18,6 +18,7 @@ import (
 )
 
 const (
+	homeEnvKey             = "HOME"
 	colorReset             = "\x1b[0m"
 	colorBlue              = "\x1b[34m"
 	colorGreen             = "\x1b[32m"
@@ -80,7 +81,7 @@ func KnownLogPaths() []string {
 	paths = append(paths, dispatchLogPath())
 
 	for _, name := range cacheLogNames {
-		paths = append(paths, filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles", name))
+		paths = append(paths, filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", name))
 	}
 
 	return paths
@@ -98,7 +99,7 @@ func dispatchLogPath() string {
 
 	cacheDir := os.Getenv("XDG_CACHE_HOME")
 	if cacheDir == "" {
-		cacheDir = filepath.Join(os.Getenv("HOME"), ".cache")
+		cacheDir = filepath.Join(os.Getenv(homeEnvKey), ".cache")
 	}
 
 	return filepath.Join(cacheDir, "dotfiles", "dispatch.log")

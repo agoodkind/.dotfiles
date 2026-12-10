@@ -14,6 +14,11 @@ import (
 	"goodkind.io/.dotfiles/internal/telemetry"
 )
 
+const (
+	dotfilesEnvKey    = "DOTDOTFILES"
+	dotfilesLogEnvKey = "DOTFILES_LOG"
+)
+
 // Run runs command with the given context and args.
 func Run(ctx context.Context, command string, args ...string) error {
 	return RunWithEnv(ctx, nil, command, args...)
@@ -141,8 +146,8 @@ func runWithLogger(
 	} else if command != "bash" && !strings.Contains(command, "bash") {
 		cmd.Env = append(
 			os.Environ(),
-			"DOTDOTFILES="+os.Getenv("DOTDOTFILES"),
-			"DOTFILES_LOG="+os.Getenv("DOTFILES_LOG"),
+			dotfilesEnvKey+"="+os.Getenv(dotfilesEnvKey),
+			dotfilesLogEnvKey+"="+os.Getenv(dotfilesLogEnvKey),
 		)
 	}
 
@@ -178,8 +183,8 @@ func outputWithLogger(
 	} else if command != "bash" && !strings.Contains(command, "bash") {
 		cmd.Env = append(
 			os.Environ(),
-			"DOTDOTFILES="+os.Getenv("DOTDOTFILES"),
-			"DOTFILES_LOG="+os.Getenv("DOTFILES_LOG"),
+			dotfilesEnvKey+"="+os.Getenv(dotfilesEnvKey),
+			dotfilesLogEnvKey+"="+os.Getenv(dotfilesLogEnvKey),
 		)
 	}
 

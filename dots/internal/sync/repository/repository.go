@@ -20,6 +20,7 @@ import (
 type remoteStatusCode string
 
 const (
+	dotfilesEnvKey                        = "DOTDOTFILES"
 	remoteStatusUpToDate remoteStatusCode = "up-to-date"
 	remoteStatusDiverged remoteStatusCode = "diverged"
 	remoteStatusBehind   remoteStatusCode = "behind"
@@ -43,7 +44,7 @@ func UpdateRepo(
 		dotfiles = filepath.Join(homeDir, ".dotfiles")
 	}
 
-	_ = os.Setenv("DOTDOTFILES", dotfiles)
+	_ = os.Setenv(dotfilesEnvKey, dotfiles)
 
 	preSHA, err := cmdexec.OutputWithLoggerAndEnv(
 		ctx,
@@ -98,7 +99,7 @@ func UpdateGitRepoSync(ctx context.Context, skipGit bool, logger *telemetry.Logg
 		return nil
 	}
 
-	pulled, _, _, err := UpdateRepo(ctx, os.Getenv("DOTDOTFILES"), logger)
+	pulled, _, _, err := UpdateRepo(ctx, os.Getenv(dotfilesEnvKey), logger)
 	if pulled {
 		slog.DebugContext(ctx, "repository: synced")
 	}

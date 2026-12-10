@@ -29,6 +29,7 @@ var uninstallLogger *telemetry.Logger
 type uninstallFlag string
 
 const (
+	homeEnvKey                      = "HOME"
 	flagPurgePackages uninstallFlag = "--purge-packages"
 	flagHelp          uninstallFlag = "--help"
 	flagHelpShort     uninstallFlag = "-h"
@@ -36,7 +37,7 @@ const (
 
 // Run executes the dotfiles uninstall workflow with the given arguments.
 func Run(ctx context.Context, args ...string) error {
-	logPath := filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles", "uninstall.log")
+	logPath := filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", "uninstall.log")
 	logger, err := telemetry.NewLogger(logPath)
 	if err != nil {
 		return fmt.Errorf("creating uninstall logger: %w", err)
@@ -103,7 +104,7 @@ func runUninstall(ctx context.Context, purgePackages bool) error {
 
 	dotfiles := os.Getenv("DOTDOTFILES")
 	if dotfiles == "" {
-		dotfiles = filepath.Join(os.Getenv("HOME"), ".dotfiles")
+		dotfiles = filepath.Join(os.Getenv(homeEnvKey), ".dotfiles")
 	}
 
 	if err := removeHomeSymlinks(ctx, dotfiles); err != nil {
@@ -238,7 +239,7 @@ func removeHomeSymlinks(ctx context.Context, dotfiles string) error {
 
 func removeCursorConfig(ctx context.Context, dotfiles string) {
 	logInfo(ctx, "Removing Cursor configuration...")
-	cursorDir := filepath.Join(os.Getenv("HOME"), ".cursor")
+	cursorDir := filepath.Join(os.Getenv(homeEnvKey), ".cursor")
 	removeDotfilesSymlinksInDir(ctx, filepath.Join(cursorDir, "commands"), dotfiles)
 	removeDotfilesSymlinksInDir(ctx, filepath.Join(cursorDir, "skills"), dotfiles)
 	removeDotfilesSymlinksInDir(ctx, filepath.Join(cursorDir, "rules"), dotfiles)
@@ -246,7 +247,7 @@ func removeCursorConfig(ctx context.Context, dotfiles string) {
 
 func removeClaudeConfig(ctx context.Context, dotfiles string) {
 	logInfo(ctx, "Removing Claude configuration...")
-	claudeDir := filepath.Join(os.Getenv("HOME"), ".claude")
+	claudeDir := filepath.Join(os.Getenv(homeEnvKey), ".claude")
 	removeDotfilesSymlinksInDir(ctx, filepath.Join(claudeDir, "commands"), dotfiles)
 	removeDotfilesSymlinksInDir(ctx, filepath.Join(claudeDir, "skills"), dotfiles)
 	removeDotfilesSymlinksInDir(ctx, filepath.Join(claudeDir, "rules"), dotfiles)
@@ -255,8 +256,8 @@ func removeClaudeConfig(ctx context.Context, dotfiles string) {
 
 func removeCodexConfig(ctx context.Context, dotfiles string) {
 	logInfo(ctx, "Removing Codex configuration...")
-	agentsDir := filepath.Join(os.Getenv("HOME"), ".agents")
-	codexDir := filepath.Join(os.Getenv("HOME"), ".codex")
+	agentsDir := filepath.Join(os.Getenv(homeEnvKey), ".agents")
+	codexDir := filepath.Join(os.Getenv(homeEnvKey), ".codex")
 	removeDotfilesSymlinksInDir(ctx, filepath.Join(agentsDir, "skills"), dotfiles)
 	removeDotfilesSymlinksInDir(ctx, filepath.Join(codexDir, "skills"), dotfiles)
 	_ = removeManagedSkillDirs(filepath.Join(agentsDir, "skills"), "cursor-command-")
@@ -267,7 +268,7 @@ func removeCodexConfig(ctx context.Context, dotfiles string) {
 
 func removeGeminiConfig(ctx context.Context) {
 	logInfo(ctx, "Removing Gemini configuration...")
-	geminiDir := filepath.Join(os.Getenv("HOME"), ".gemini")
+	geminiDir := filepath.Join(os.Getenv(homeEnvKey), ".gemini")
 	_ = removeGeneratedFileIfManaged(filepath.Join(geminiDir, "GEMINI.md"))
 }
 
@@ -277,7 +278,7 @@ func removeCopilotConfig(ctx context.Context, dotfiles string) {
 	removeDotfilesSymlinksInDir(ctx, filepath.Join(githubDir, "skills"), dotfiles)
 	removeDotfilesSymlinksInDir(
 		ctx,
-		filepath.Join(os.Getenv("HOME"), ".copilot", "skills"),
+		filepath.Join(os.Getenv(homeEnvKey), ".copilot", "skills"),
 		dotfiles,
 	)
 	_ = removeGeneratedFileIfManaged(filepath.Join(dotfiles, "AGENTS.md"))
@@ -315,20 +316,20 @@ func removeCacheFiles() {
 		"dotfiles_dispatch.log",
 		"dotfiles_weekly_update",
 	} {
-		_ = removeIfExists(filepath.Join(os.Getenv("HOME"), ".cache", name))
+		_ = removeIfExists(filepath.Join(os.Getenv(homeEnvKey), ".cache", name))
 	}
 
-	_ = removeIfExists(filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles_dispatch.lock"))
+	_ = removeIfExists(filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles_dispatch.lock"))
 
 	for _, name := range []string{
 		"dispatch.flock",
 		"dispatch.log",
 		"weekly_update",
 	} {
-		_ = removeIfExists(filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles", name))
+		_ = removeIfExists(filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", name))
 	}
 
-	_ = removeIfExists(filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles", "dispatch.lock"))
+	_ = removeIfExists(filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", "dispatch.lock"))
 }
 
 func removeHushlogin(ctx context.Context) {

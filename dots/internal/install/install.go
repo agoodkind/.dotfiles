@@ -40,6 +40,7 @@ type pendingGitConfig struct {
 type installFlag string
 
 const (
+	homeEnvKey                       = "HOME"
 	flagHelp             installFlag = "--help"
 	flagHelpShort        installFlag = "-h"
 	flagUseDefaults      installFlag = "--use-defaults"
@@ -56,7 +57,7 @@ const (
 
 // Run executes the dotfiles install workflow with the given arguments.
 func Run(ctx context.Context, args ...string) error {
-	logPath := filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles", "install.log")
+	logPath := filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", "install.log")
 	logger, err := telemetry.NewLogger(logPath)
 	if err != nil {
 		slog.WarnContext(ctx, "creating logger", "err", err)
@@ -909,7 +910,7 @@ func sshPublicKeyCandidates() []string {
 }
 
 func displayPath(path string) string {
-	home := os.Getenv("HOME")
+	home := os.Getenv(homeEnvKey)
 	if home != "" && strings.HasPrefix(path, home+"/") {
 		return "~/" + strings.TrimPrefix(path, home+"/")
 	}
@@ -922,5 +923,5 @@ func dotfilesRoot() string {
 		return value
 	}
 
-	return filepath.Join(os.Getenv("HOME"), ".dotfiles")
+	return filepath.Join(os.Getenv(homeEnvKey), ".dotfiles")
 }

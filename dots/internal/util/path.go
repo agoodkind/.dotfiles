@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 )
 
+const homeEnvKey = "HOME"
+
 // ResolveConfigPath expands environment variables in value, substituting dotfiles
 // for $DOTDOTFILES. It also supplies XDG base-directory defaults, so config may
 // use $XDG_CACHE_HOME and friends and still resolve on hosts that do not set them
@@ -18,7 +20,7 @@ func ResolveConfigPath(value string, dotfiles string) string {
 		return value
 	}
 
-	home := os.Getenv("HOME")
+	home := os.Getenv(homeEnvKey)
 	xdgDefaults := map[string]string{
 		"XDG_CACHE_HOME":  filepath.Join(home, ".cache"),
 		"XDG_DATA_HOME":   filepath.Join(home, ".local", "share"),
@@ -56,7 +58,7 @@ func ResolveConfigPath(value string, dotfiles string) string {
 func ZinitDir() string {
 	dataHome := os.Getenv("XDG_DATA_HOME")
 	if dataHome == "" {
-		dataHome = filepath.Join(os.Getenv("HOME"), ".local", "share")
+		dataHome = filepath.Join(os.Getenv(homeEnvKey), ".local", "share")
 	}
 
 	return filepath.Join(dataHome, "zinit", "zinit.git")

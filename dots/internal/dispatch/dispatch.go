@@ -36,6 +36,7 @@ type workerOutcome struct {
 type workerName string
 
 const (
+	homeEnvKey                          = "HOME"
 	workerUpdater            workerName = "updater"
 	workerPreferCacheRebuild workerName = "prefer-cache-rebuild"
 	workerPathCacheRebuild   workerName = "path-cache-rebuild"
@@ -273,14 +274,14 @@ func RunWorkers(ctx context.Context, selectedWorkers []string) error {
 	slog.InfoContext(ctx, "dispatch: RunWorkers")
 	dotfiles := os.Getenv("DOTDOTFILES")
 	if dotfiles == "" {
-		dotfiles = filepath.Join(os.Getenv("HOME"), ".dotfiles")
+		dotfiles = filepath.Join(os.Getenv(homeEnvKey), ".dotfiles")
 	}
 
 	dispatchConfig := catalog.DefaultDispatchConfig()
 
 	logPath := util.ResolveConfigPath(dispatchConfig.LogPath, dotfiles)
 	if logPath == "" {
-		logPath = filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles", "dispatch.log")
+		logPath = filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", "dispatch.log")
 	}
 
 	// A sync the updater starts runs inside this process and holds this log
@@ -305,7 +306,7 @@ func RunWorkers(ctx context.Context, selectedWorkers []string) error {
 
 	lockPath := util.ResolveConfigPath(dispatchConfig.LockFile, dotfiles)
 	if lockPath == "" {
-		lockPath = filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles", "dispatch.flock")
+		lockPath = filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", "dispatch.flock")
 	}
 
 	lockFile, flockFdInt, acquired, err := acquireDispatchLock(ctx, lockPath, dispatchLogger)
@@ -324,7 +325,7 @@ func RunWorkers(ctx context.Context, selectedWorkers []string) error {
 
 	statusDir := util.ResolveConfigPath(dispatchConfig.StatusDir, dotfiles)
 	if statusDir == "" {
-		statusDir = filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles", "dispatch.lock")
+		statusDir = filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", "dispatch.lock")
 	}
 
 	if err := writeDispatchPID(ctx, statusDir); err != nil {
@@ -394,7 +395,7 @@ func logWorkersStart(ctx context.Context, workers []workerEntry, logger *telemet
 
 func notifyDispatchLogPath(logPath string) string {
 	if logPath == "" {
-		return filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles", "dispatch.log")
+		return filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", "dispatch.log")
 	}
 
 	return logPath

@@ -30,7 +30,7 @@ func UpdateAuthorizedKeys(ctx context.Context, skipNetwork bool, logger *telemet
 		return nil
 	}
 
-	home := os.Getenv("HOME")
+	home := os.Getenv(homeEnvKey)
 	httpTmp := filepath.Join(home, ".ssh", "authorized_keys.tmp")
 	if err := cmdexec.RunWithLogger(
 		ctx,

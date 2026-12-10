@@ -40,6 +40,11 @@ type Options struct {
 	StrictMode     bool
 }
 
+const (
+	dotfilesEnvKey    = "DOTDOTFILES"
+	dotfilesLogEnvKey = "DOTFILES_LOG"
+)
+
 var commandLogger *telemetry.Logger
 
 // Run executes the full dotfiles sync pipeline with the given options.
@@ -58,7 +63,7 @@ func Run(ctx context.Context, options Options) error {
 		runner.SetLogger(nil)
 	}()
 	runner.SetLogger(commandLogger)
-	_ = os.Setenv("DOTFILES_LOG", logPath)
+	_ = os.Setenv(dotfilesLogEnvKey, logPath)
 
 	notify := newNotifier(ctx, logger, logPath)
 	worktreeLayout, isWorktree := forceWorktreeDryRun(ctx, dotfiles, &options, logger)
@@ -185,12 +190,12 @@ func newNotifier(
 }
 
 func resolveDotfilesEnv() string {
-	dotfiles := os.Getenv("DOTDOTFILES")
+	dotfiles := os.Getenv(dotfilesEnvKey)
 	if dotfiles == "" {
 		dotfiles = filepath.Join(os.Getenv("HOME"), ".dotfiles")
 	}
 
-	_ = os.Setenv("DOTDOTFILES", dotfiles)
+	_ = os.Setenv(dotfilesEnvKey, dotfiles)
 	repository.LoadOverrides()
 
 	return dotfiles
@@ -212,7 +217,7 @@ func openSyncLogger() (*telemetry.Logger, string, error) {
 		return nil, "", fmt.Errorf("creating dotfiles cache directory: %w", err)
 	}
 
-	logPath := os.Getenv("DOTFILES_LOG")
+	logPath := os.Getenv(dotfilesLogEnvKey)
 	if logPath == "" {
 		logPath = filepath.Join(homeDir, ".cache", "dotfiles", "sync.log")
 	}

@@ -1,0 +1,362 @@
+// Package cli implements command dispatch for the dots command-line tool.
+package cli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+
+	cursorSync "goodkind.io/.dotfiles/internal/cursor/syncer"
+	dispatcher "goodkind.io/.dotfiles/internal/dispatch"
+	"goodkind.io/.dotfiles/internal/githook"
+	installer "goodkind.io/.dotfiles/internal/install"
+	perfcmd "goodkind.io/.dotfiles/internal/perf"
+	"goodkind.io/.dotfiles/internal/runner"
+	syncer "goodkind.io/.dotfiles/internal/sync"
+	"goodkind.io/.dotfiles/internal/sync/compilation"
+	"goodkind.io/.dotfiles/internal/sync/corpus"
+	"goodkind.io/.dotfiles/internal/telemetry"
+	uninstaller "goodkind.io/.dotfiles/internal/uninstall"
+)
+
+type subcommand string
+
+const (
+	homeEnvKey        = "HOME"
+	dotfilesEnvKey    = "DOTDOTFILES"
+	dotfilesLogEnvKey = "DOTFILES_LOG"
+
+	exitOK    = 0
+	exitError = 1
+	exitUsage = 2
+
+	cmdSync               subcommand = "sync"
+	cmdDispatch           subcommand = "dispatch"
+	cmdPerf               subcommand = "perf"
+	cmdRefreshShellCaches subcommand = "refresh-shell-caches"
+	cmdCursorSync         subcommand = "cursor-sync"
+	cmdInstall            subcommand = "install"
+	cmdUninstall          subcommand = "uninstall"
+	cmdGitHook            subcommand = "git-hook"
+	cmdVersion            subcommand = "version"
+	cmdHelp               subcommand = "help"
+	cmdHelpShort          subcommand = "-h"
+	cmdHelpLong           subcommand = "--help"
+)
+
+var appLogger *telemetry.Logger
+
+// Main runs the dots CLI using the process command-line arguments.
+//
+// The command entry point forwards the returned exit code to [os.Exit].
+//
+// Example:
+//
+//	exitCode := cli.Main()
+//	fmt.Println(exitCode) // 0
+func Main() int {
+	return Run(os.Args[1:])
+}
+
+// Run dispatches a dots subcommand and returns the process exit status.
+//
+// It opens the configured log file, routes args to the matching subcommand,
+// and returns 0 on success, 1 on runtime errors, or 2 on usage errors.
+//
+// Example:
+//
+//	exitCode := cli.Run([]string{"version"})
+//	fmt.Println(exitCode) // 0
+func Run(args []string) int {
+	logPath := os.Getenv(dotfilesLogEnvKey)
+	if logPath == "" {
+		logPath = filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", "dots.log")
+	}
+
+	logger, err := telemetry.NewLogger(logPath)
+	if err != nil {
+		return exitError
+	}
+
+	appLogger = logger
+	defer logger.Close()
+	runner.SetLogger(logger)
+	defer func() {
+		appLogger = nil
+		runner.SetLogger(nil)
+	}()
+
+	if len(args) == 0 {
+		printUsage()
+
+		return exitUsage
+	}
+
+	switch subcommand(args[0]) {
+	case cmdSync:
+		return runSync(args[1:])
+	case cmdDispatch:
+		return runDispatch(args[1:])
+	case cmdPerf:
+		return runPerf(args[1:])
+	case cmdRefreshShellCaches:
+		return runRefreshShellCaches(args[1:])
+	case cmdCursorSync:
+		return runCursorSync(args[1:])
+	case cmdInstall:
+		return runInstall(args[1:])
+	case cmdUninstall:
+		return runUninstall(args[1:])
+	case cmdGitHook:
+		return runGitHook(args[1:])
+	case cmdVersion:
+		logInfo("dots 0.1.0")
+
+		return exitOK
+	case cmdHelp, cmdHelpShort, cmdHelpLong:
+		printUsage()
+
+		return exitOK
+	default:
+		logWarn("unknown command: " + args[0])
+		printUsage()
+
+		return exitUsage
+	}
+}
+
+func isHelpArg(arg string) bool {
+	return subcommand(arg) == cmdHelpShort || subcommand(arg) == cmdHelpLong
+}
+
+func runSync(args []string) int {
+	if slices.ContainsFunc(args, isHelpArg) {
+		logInfo("Usage:")
+		logInfo(
+			"  dots sync [--repair] [--quick] [--skip-git] [--skip-network] " +
+				"[--skip-cursor-sync] [--dry-run] [--use-defaults] [--strict]",
+		)
+
+		return exitOK
+	}
+
+	flagSet := flag.NewFlagSet("sync", flag.ContinueOnError)
+	flagSet.SetOutput(io.Discard)
+	repairMode := flagSet.Bool("repair", false, "run full repair flow")
+	quickMode := flagSet.Bool("quick", false, "skip heavy network steps")
+	skipGit := flagSet.Bool("skip-git", false, "skip repository sync step")
+	skipNetwork := flagSet.Bool("skip-network", false, "skip networked operations")
+	skipCursorSync := flagSet.Bool("skip-cursor-sync", false, "skip cursor rule syncing")
+	dryRun := flagSet.Bool("dry-run", false, "run through sync steps without applying changes")
+	useDefaults := flagSet.Bool("use-defaults", false, "use non-interactive installer defaults")
+	strictMode := flagSet.Bool("strict", false, "fail on non-critical sync step failures")
+
+	err := flagSet.Parse(args)
+	if err != nil {
+		logWarn(err.Error())
+		printUsage()
+
+		return exitUsage
+	}
+
+	err = syncer.Run(
+		context.Background(),
+		syncer.Options{
+			RepairMode:     *repairMode,
+			QuickMode:      *quickMode,
+			SkipGit:        *skipGit,
+			SkipNetwork:    *skipNetwork,
+			SkipCorpusSync: false,
+			SkipCursorSync: *skipCursorSync,
+			DryRun:         *dryRun,
+			UseDefaults:    *useDefaults,
+			StrictMode:     *strictMode,
+		},
+	)
+	if err != nil {
+		logError("sync failed", err)
+
+		return exitError
+	}
+
+	return exitOK
+}
+
+func runDispatch(args []string) int {
+	if slices.ContainsFunc(args, isHelpArg) {
+		logInfo("Usage: dots dispatch [worker...]")
+
+		return exitOK
+	}
+
+	err := dispatcher.RunWorkers(context.Background(), args)
+	if err != nil {
+		logError("dispatch failed", err)
+
+		return exitError
+	}
+
+	return exitOK
+}
+
+func runPerf(args []string) int {
+	err := perfcmd.Run(args)
+	if err != nil {
+		logError("perf failed", err)
+
+		return exitError
+	}
+
+	return exitOK
+}
+
+func runRefreshShellCaches(args []string) int {
+	if slices.ContainsFunc(args, isHelpArg) {
+		logInfo("Usage: dots refresh-shell-caches")
+
+		return exitOK
+	}
+
+	if len(args) > 0 {
+		logWarn("refresh-shell-caches does not accept arguments")
+
+		return exitUsage
+	}
+
+	err := dispatcher.RunWorkers(
+		context.Background(),
+		[]string{"prefer-cache-rebuild", "zwc-recompile"},
+	)
+	if err != nil {
+		logError("refresh-shell-caches failed", err)
+
+		return exitError
+	}
+
+	return exitOK
+}
+
+func runCursorSync(args []string) int {
+	if slices.ContainsFunc(args, isHelpArg) {
+		logInfo("Usage: dots cursor-sync")
+
+		return exitOK
+	}
+
+	dotfiles := os.Getenv(dotfilesEnvKey)
+	if dotfiles == "" {
+		dotfiles = filepath.Join(os.Getenv(homeEnvKey), ".dotfiles")
+	}
+
+	sourceSet, err := corpus.LoadSourceSet(dotfiles)
+	if err != nil {
+		logError("loading corpus for cursor upload", err)
+
+		return exitError
+	}
+
+	style := compilation.RuleRenderStyle{SkillsRelDir: "../skills", Harness: "cursor"}
+	rules, err := compilation.RenderRulesForUploadFromSourceSet(sourceSet, style)
+	if err != nil {
+		logError("rendering corpus rules for cursor upload", err)
+
+		return exitError
+	}
+
+	err = cursorSync.Run(rules)
+	if err != nil {
+		logError("cursor sync failed", err)
+
+		return exitError
+	}
+
+	return exitOK
+}
+
+func runInstall(args []string) int {
+	err := installer.Run(context.Background(), args...)
+	if err != nil {
+		logError("install failed", err)
+
+		return exitError
+	}
+
+	return exitOK
+}
+
+func runUninstall(args []string) int {
+	err := uninstaller.Run(context.Background(), args...)
+	if err != nil {
+		logError("uninstall failed", err)
+
+		return exitError
+	}
+
+	return exitOK
+}
+
+func runGitHook(args []string) int {
+	if slices.ContainsFunc(args, isHelpArg) {
+		logInfo("Usage: dots git-hook {reference-transaction|pre-commit|pre-rebase} [args]")
+
+		return exitOK
+	}
+
+	err := githook.Run(context.Background(), args, os.Stdin, os.Stderr)
+	if err == nil {
+		return exitOK
+	}
+
+	if errors.Is(err, githook.ErrUsage) {
+		return exitUsage
+	}
+
+	if _, isRefusal := errors.AsType[*githook.RefusalError](err); isRefusal {
+		return exitError
+	}
+
+	logError("git-hook failed", err)
+
+	return exitError
+}
+
+func printUsage() {
+	logInfo("Usage:")
+	logInfo(
+		"  dots sync [--repair] [--quick] [--skip-git] [--skip-network] " +
+			"[--skip-cursor-sync] [--dry-run] [--use-defaults] [--strict]",
+	)
+	logInfo("  dots dispatch [worker...]")
+	logInfo("  dots perf [log|history|arm-zprof|rebuild-path-cache]")
+	logInfo("  dots refresh-shell-caches")
+	logInfo("  dots cursor-sync")
+	logInfo(
+		"  dots install [--use-defaults] [--quick] [--skip-git] " +
+			"[--skip-network] [--repair] [--strict]",
+	)
+	logInfo("  dots uninstall [--purge-packages]")
+	logInfo("  dots git-hook {reference-transaction|pre-commit|pre-rebase} [args]")
+	logInfo("  dots version")
+}
+
+func logInfo(message string) {
+	if appLogger != nil {
+		appLogger.Info(message)
+	}
+}
+
+func logWarn(message string) {
+	if appLogger != nil {
+		appLogger.Warn(message)
+	}
+}
+
+func logError(message string, err error) {
+	if appLogger != nil {
+		appLogger.ErrorWithErr(message, err)
+	}
+}

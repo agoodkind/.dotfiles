@@ -27,6 +27,8 @@ import (
 	"goodkind.io/.dotfiles/internal/util"
 )
 
+const dotfilesEnvKey = "DOTDOTFILES"
+
 // Run executes the background updater worker, checking for new commits and running weekly maintenance.
 func Run(
 	ctx context.Context,
@@ -132,7 +134,7 @@ func Run(
 
 func runSyncOnly(ctx context.Context, dotfiles string, dispatchLogger *telemetry.Logger) error {
 	if dotfiles != "" {
-		_ = os.Setenv("DOTDOTFILES", dotfiles)
+		_ = os.Setenv(dotfilesEnvKey, dotfiles)
 	}
 
 	runErr := syncer.Run(
@@ -168,7 +170,7 @@ func doWeeklyUpdate(
 	dispatchLogger *telemetry.Logger,
 ) error {
 	if dotfiles != "" {
-		_ = os.Setenv("DOTDOTFILES", dotfiles)
+		_ = os.Setenv(dotfilesEnvKey, dotfiles)
 	}
 
 	runErr := syncer.Run(

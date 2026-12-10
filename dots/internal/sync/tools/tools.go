@@ -30,6 +30,7 @@ import (
 type installMethod string
 
 const (
+	homeEnvKey                               = "HOME"
 	installMethodScript        installMethod = "script"
 	installMethodCargo         installMethod = "cargo"
 	installMethodGitHubRelease installMethod = "github-release"
@@ -341,7 +342,7 @@ func cargoBinDirs() []string {
 		dirs = append(dirs, filepath.Join(cargoHome, "bin"))
 	}
 
-	if home := os.Getenv("HOME"); home != "" {
+	if home := os.Getenv(homeEnvKey); home != "" {
 		dirs = append(dirs, filepath.Join(home, ".cargo", "bin"))
 	}
 
@@ -411,7 +412,7 @@ func installToolFromScript(
 
 func expandScriptArgs(args []string) []string {
 	expandedArgs := make([]string, 0, len(args))
-	home := os.Getenv("HOME")
+	home := os.Getenv(homeEnvKey)
 
 	for _, arg := range args {
 		expandedArg := strings.ReplaceAll(arg, "${HOME}", home)
@@ -548,6 +549,10 @@ func fetchLatestRelease(ctx context.Context, repo string) (githubRelease, error)
 // Example:
 //
 //	tag, err := tools.LatestReleaseTag(ctx, "zdharma-continuum/zinit")
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(tag) // "v3.14.0"
 func LatestReleaseTag(ctx context.Context, repo string) (string, error) {
 	release, err := fetchLatestRelease(ctx, repo)
 	if err != nil {

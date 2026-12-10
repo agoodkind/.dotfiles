@@ -1,4 +1,4 @@
-package main
+package main_test
 
 import (
 	"io"
@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"goodkind.io/.dotfiles/internal/cli"
 )
 
 func TestRunSyncUsesDryRunInLinkedWorktree(t *testing.T) {
@@ -26,7 +28,7 @@ func TestRunSyncUsesDryRunInLinkedWorktree(t *testing.T) {
 	output := captureDotsStdout(
 		t,
 		func() {
-			exitCode = run([]string{"sync"})
+			exitCode = cli.Run([]string{"sync"})
 		},
 	)
 	if exitCode != 0 {
@@ -69,7 +71,7 @@ func TestRunSyncRejectsAllowWorktreeFlag(t *testing.T) {
 	t.Setenv("HOME", homeDirectory)
 	t.Setenv("DOTFILES_LOG", filepath.Join(homeDirectory, ".cache", "dotfiles", "dots.log"))
 
-	exitCode := run([]string{"sync", "--dry-run", "--allow-worktree"})
+	exitCode := cli.Run([]string{"sync", "--dry-run", "--allow-worktree"})
 	if exitCode != 2 {
 		t.Fatalf("run(sync --allow-worktree) exit code = %d, want 2", exitCode)
 	}
