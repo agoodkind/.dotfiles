@@ -362,16 +362,6 @@ func runConfigSteps(
 		return err
 	}
 
-	if err := step(
-		"Configuring global git hooks",
-		false,
-		func(ctx context.Context) error {
-			return workspace.SyncGlobalGitHooks(ctx, dotfiles, logger)
-		},
-	); err != nil {
-		return err
-	}
-
 	return nil
 }
 
@@ -478,6 +468,18 @@ func runUpdateSteps(
 	return nil
 }
 
+func runGlobalGitHooksStep(dotfiles string, logger *telemetry.Logger, step syncStep) error {
+	return step(
+		"Configuring global git hooks",
+		false,
+		func(ctx context.Context) error {
+			toolchain.New(toolchain.NewRealDeps()).EnsureBootstrapPathEntries()
+
+			return workspace.SyncGlobalGitHooks(ctx, dotfiles, logger)
+		},
+	)
+}
+
 func runZinitSteps(options Options, logger *telemetry.Logger, step syncStep) error {
 	if err := step(
 		"Installing zinit",
@@ -505,6 +507,10 @@ func runZinitSteps(options Options, logger *telemetry.Logger, step syncStep) err
 }
 
 func runCompilationSteps(dotfiles string, logger *telemetry.Logger, step syncStep) error {
+	if err := runGlobalGitHooksStep(dotfiles, logger, step); err != nil {
+		return err
+	}
+
 	if err := step(
 		"Compiling zsh files",
 		false,

@@ -72,7 +72,11 @@ apt_specific = [
     "wireguard",
 ]
 
-ubuntu_ppas = ["ppa:zhangsongcui3371/fastfetch", "ppa:fujiapple/trippy"]
+ubuntu_ppas = [
+    "ppa:git-core/ppa",
+    "ppa:zhangsongcui3371/fastfetch",
+    "ppa:fujiapple/trippy",
+]
 
 snap_packages = ["neovim"]
 

@@ -144,6 +144,10 @@ func (installer *Installer) Install(ctx context.Context, request platform.Reques
 		return err
 	}
 
+	if err := installer.ensureMinimumGitVersion(ctx, request.Host, request.Logger); err != nil {
+		return err
+	}
+
 	if err := installer.toolchain.InstallRustupIfNeeded(ctx, request.Logger); err != nil {
 		slog.WarnContext(ctx, "platform/debian: install rustup", "err", err)
 		return fmt.Errorf("install rustup: %w", err)
@@ -417,7 +421,7 @@ func (installer *Installer) installDebianPackages(
 	}
 
 	if len(aptPackages) > 0 {
-		args := append([]string{"install", "-y", "-qq"}, aptPackages...)
+		args := append([]string{aptCommandInstall, "-y", "-qq"}, aptPackages...)
 		if err := installer.deps.Privileged.Run(ctx, logger, "apt-get", args...); err != nil {
 			slog.WarnContext(ctx, "running apt-get install", "err", err)
 			return fmt.Errorf("running apt-get install: %w", err)
