@@ -351,3 +351,48 @@ func assertNativeHookConfigAbsent(t *testing.T, dotfiles string) {
 		t.Fatalf("setup should not create a global config for %s: %v", dotfiles, err)
 	}
 }
+
+func TestStderrOnlyWarnings(t *testing.T) {
+	t.Parallel()
+
+	if !stderrOnlyWarnings(nil) {
+		t.Fatal("expected empty stderr to be treated as warnings only")
+	}
+
+	warnings := []byte("warning: safe.directory '=' not absolute\nwarning: another notice\n")
+	if !stderrOnlyWarnings(warnings) {
+		t.Fatal("expected warning-only stderr to return true")
+	}
+
+	mixed := []byte("warning: safe.directory '=' not absolute\nfatal: bad config line 1\n")
+	if stderrOnlyWarnings(mixed) {
+		t.Fatal("expected stderr containing a fatal line to return false")
+	}
+}
+
+func TestReadHookConfigIgnoresWarningsOnMissingKey(t *testing.T) {
+	_, _ = isolateNativeHookGit(t)
+	if err := os.WriteFile(
+		os.Getenv("GIT_CONFIG_GLOBAL"),
+		[]byte("[safe]\n\tdirectory = =\n"),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	values, err := readHookConfig(
+		t.Context(),
+		"",
+		"--global",
+		"--includes",
+		"--get-all",
+		"core.hooksPath",
+	)
+	if err != nil {
+		t.Fatalf("readHookConfig returned unexpected error: %v", err)
+	}
+
+	if len(values) != 0 {
+		t.Fatalf("readHookConfig values = %v, want empty", values)
+	}
+}
