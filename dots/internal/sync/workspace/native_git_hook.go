@@ -404,7 +404,7 @@ func readHookConfig(ctx context.Context, repository string, args ...string) ([]s
 	args = append([]string{"config", "--null"}, args...)
 	output, err := hookGitOutput(ctx, repository, args...)
 	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && stderrOnlyWarnings(exitErr.Stderr) {
+	if errors.As(err, &exitErr) && isMissingHookConfigKey(args[0], exitErr) {
 		return nil, nil
 	}
 
@@ -413,6 +413,10 @@ func readHookConfig(ctx context.Context, repository string, args ...string) ([]s
 	}
 
 	return strings.Split(strings.TrimSuffix(output, "\x00"), "\x00"), nil
+}
+
+func isMissingHookConfigKey(operation string, exitErr *exec.ExitError) bool {
+	return operation == "config" && exitErr.ExitCode() == 1 && stderrOnlyWarnings(exitErr.Stderr)
 }
 
 func stderrOnlyWarnings(stderr []byte) bool {
@@ -439,7 +443,9 @@ func hookGitOutput(ctx context.Context, repository string, args ...string) (stri
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && len(exitErr.Stderr) != 0 {
-			slog.WarnContext(ctx, "Git hook command failed", "operation", args[0], "err", err)
+			if !isMissingHookConfigKey(args[0], exitErr) {
+				slog.WarnContext(ctx, "Git hook command failed", "operation", args[0], "err", err)
+			}
 
 			return "", fmt.Errorf(
 				"git %s: %w: %s",

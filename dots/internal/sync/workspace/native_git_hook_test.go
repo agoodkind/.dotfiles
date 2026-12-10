@@ -1,6 +1,8 @@
 package workspace
 
 import (
+	"bytes"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -380,6 +382,22 @@ func TestReadHookConfigIgnoresWarningsOnMissingKey(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	var logOutput bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(
+		slog.New(
+			slog.NewTextHandler(
+				&logOutput,
+				&slog.HandlerOptions{
+					Level: slog.LevelWarn,
+				},
+			),
+		),
+	)
+	t.Cleanup(func() {
+		slog.SetDefault(previousLogger)
+	})
+
 	values, err := readHookConfig(
 		t.Context(),
 		"",
@@ -394,5 +412,9 @@ func TestReadHookConfigIgnoresWarningsOnMissingKey(t *testing.T) {
 
 	if len(values) != 0 {
 		t.Fatalf("readHookConfig values = %v, want empty", values)
+	}
+
+	if strings.Contains(logOutput.String(), "level=WARN") {
+		t.Fatalf("readHookConfig logged unexpected warning: %s", logOutput.String())
 	}
 }
