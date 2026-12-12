@@ -108,7 +108,9 @@ Use inline links where immediate source context helps explain a claim. Group the
 Write the main explanation in connected prose under both headings.
 
 1. Under `Problem` or `New feature`, state the existing problem and its cause: "People lose their edits because the form reloads saved values after a failed save." Add the concrete consequence when it helps explain the problem.
-2. Under `Changes`, state what this PR changes and what people or systems can do afterward. Include only behavior the change supports.
+2. Under `Changes`, prefer “This PR” followed by a verb that states what the change adds, removes, or modifies. Explain what people or systems can do afterward without implying that the change has already taken effect.
+
+Avoid “Users now” and similar claims throughout `Changes`. In later sentences, explain the specific action or condition instead of repeating “This PR” or referring to the PR as “it.” When a setting controls the behavior, verify the setting and value in the source and explain who can set it and what happens when they do.
 
 The problem is the load-bearing point in a PR body. Instructions to put the answer or result first mean putting that problem first, not opening with the completed change. The title still states what changed.
 
@@ -213,7 +215,7 @@ Users lose their edits when a failed save reloads their previous profile values.
 
 ### Changes
 
-Users can retry without reentering their edits. An error beside Save explains what went wrong.
+This PR preserves unsaved edits and displays an error beside Save so users can retry without reentering their information.
 ```
 
 ### New Feature With Context
@@ -294,7 +296,7 @@ Users still see a failure warning after a successful retry.
 
 ### Changes
 
-After a successful retry, a save confirmation replaces the warning.
+This PR replaces the warning with a save confirmation when a retry succeeds.
 ```
 
 Omit ticket placeholders from both the title and body when a follow-up lacks a ticket.
@@ -331,7 +333,7 @@ Shoppers lose their preferred sort order when they select `Clear filters`.
 
 ### Changes
 
-Shoppers can clear filters without changing their sort order.
+This PR preserves the selected sort order when shoppers clear filters.
 
 | Before | After |
 | --- | --- |
@@ -355,7 +357,7 @@ Warehouse displays cannot show stock changes between polls because they only rec
 
 ### Changes
 
-Displays can subscribe to individual inventory changes as soon as each update commits.
+This PR lets warehouse displays subscribe to individual inventory changes as soon as each update commits.
 
 | Before | After |
 | --- | --- |
@@ -375,7 +377,7 @@ Product and category searches repeatedly query a database for category informati
 
 ### Changes
 
-Both searches share a cache. Once either search retrieves category information, subsequent requests can reuse it until the cache expires.
+This PR adds a shared cache for product and category searches. Once either search retrieves category information, subsequent requests can reuse those results until the cache expires.
 
 In staging, we timed identical searches against the same catalog before and after enabling caching.
 
@@ -386,22 +388,20 @@ In staging, we timed identical searches against the same catalog before and afte
 | Search page load | 1,055 ms | 390 ms |
 ```
 
-### Distinct effects
+### Restoring hourly checks
 
 ```markdown
 Title: Send restock notifications when inventory changes
 
 ### Problem
 
-Customers can wait nearly an hour for a restock notification because inventory checks run hourly.
+Customers can wait nearly an hour for a restock notification because inventory checks run hourly. Popular products can sell out again before customers receive an alert.
 
 ### Changes
 
-Inventory updates now trigger a check for restock subscriptions.
+This PR replaces hourly inventory checks with automatic restock notifications that exclude customers who have already purchased the product.
 
-- Subscribers receive a notification within seconds of a product returning to stock.
-- Customers who already bought that product stop receiving restock notifications for it.
-- Operators can restore hourly checks by disabling automatic notifications.
+To restore hourly inventory checks, operators can set `RESTOCK_NOTIFICATION_MODE` to `hourly`.
 ```
 
 ### Order of operations
@@ -415,7 +415,7 @@ Large photo uploads can time out while users wait for thumbnail generation to fi
 
 ### Changes
 
-Users receive confirmation as soon as their original photo finishes uploading. A background worker generates a thumbnail before publishing each photo in its gallery.
+This PR confirms each upload as soon as the server saves the original photo. After confirmation, a background worker generates a thumbnail before publishing the photo in its gallery.
 
 ```mermaid
 flowchart LR
@@ -436,7 +436,7 @@ Customers sometimes receive duplicate order confirmations when a connection drop
 
 ### Changes
 
-To avoid duplicates, we record each delivery attempt before sending an email and skip automatic retries after a lost connection.
+This PR records each delivery attempt before sending an email and skips automatic retries after a lost connection to avoid duplicates.
 
 Customers may miss a confirmation if a connection fails before delivery. Support staff can resend one from the order page.
 ```
@@ -452,7 +452,10 @@ Customers cannot buy out-of-stock products online even when a store accepts back
 
 ### Changes
 
-At stores that accept backorders, customers can purchase unavailable products and see an estimated shipping date during checkout. At other stores, customers must remove unavailable products before completing their purchase.
+This PR adds online backorders for participating stores.
+
+- At stores that accept backorders, checkout shows an estimated shipping date and lets customers purchase out-of-stock products.
+- At other stores, checkout still requires customers to remove unavailable products before completing their purchase.
 ```
 
 ### Visual Comparison
@@ -469,7 +472,7 @@ People cannot tell why `Upload` stays disabled before they select a file.
 
 ### Changes
 
-Instructions beside `Upload` explain how to enable it.
+This PR adds a hint beside `Upload` explaining that users must select a file first.
 
 ### Demo
 
