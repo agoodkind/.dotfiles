@@ -195,9 +195,10 @@ func runWorkers(
 		dotfiles = filepath.Join(os.Getenv(homeEnvKey), ".dotfiles")
 	}
 
+	cacheDir := util.ResolveConfigPath("${XDG_CACHE_HOME}/dotfiles", dotfiles)
 	logPath := util.ResolveConfigPath(dispatchConfig.LogPath, dotfiles)
 	if logPath == "" {
-		logPath = filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", "dispatch.log")
+		logPath = filepath.Join(cacheDir, "dispatch.log")
 	}
 
 	// A sync the updater starts runs inside this process and holds this log
@@ -214,7 +215,7 @@ func runWorkers(
 
 	statusDir := util.ResolveConfigPath(dispatchConfig.StatusDir, dotfiles)
 	if statusDir == "" {
-		statusDir = filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", "dispatch.lock")
+		statusDir = filepath.Join(cacheDir, "dispatch.lock")
 	}
 
 	workers, err := buildWorkersFromConfig(
@@ -242,7 +243,7 @@ func runWorkers(
 
 	lockPath := util.ResolveConfigPath(dispatchConfig.LockFile, dotfiles)
 	if lockPath == "" {
-		lockPath = filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", "dispatch.flock")
+		lockPath = filepath.Join(cacheDir, "dispatch.flock")
 	}
 
 	lockFile, flockFdInt, acquired, err := acquireDispatchLock(ctx, lockPath, dispatchLogger)
@@ -263,8 +264,6 @@ func runWorkers(
 		return err
 	}
 
-	defer os.RemoveAll(statusDir)
-
 	workerDone := make(chan workerOutcome, len(workers))
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
@@ -275,7 +274,9 @@ func runWorkers(
 	logWorkersStart(ctx, workers, dispatchLogger)
 	launchWorkers(dispatchCtx, dotfiles, workers, workerDone)
 
-	return drainActiveWorkers(ctx, sigCh, workerDone, len(workers), cancel, dispatchLogger)
+	err = drainActiveWorkers(ctx, sigCh, workerDone, len(workers), cancel, dispatchLogger)
+
+	return errors.Join(err, removeDispatchStatus(statusDir))
 }
 
 func logWorkersStart(ctx context.Context, workers []workerEntry, logger *telemetry.Logger) {
@@ -325,7 +326,14 @@ func acquireDispatchLock(
 	}
 
 	flockFdInt := int(flockFd)
-	if err := syscall.Flock(flockFdInt, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	acquired, err := tryDispatchLock(flockFdInt)
+	if err != nil {
+		_ = lockFile.Close()
+
+		return nil, 0, false, err
+	}
+
+	if !acquired {
 		_ = lockFile.Close()
 		dispatchLogger.WarnContext(ctx, "another dispatch already running, exiting")
 
@@ -333,6 +341,53 @@ func acquireDispatchLock(
 	}
 
 	return lockFile, flockFdInt, true, nil
+}
+
+func tryDispatchLock(fd int) (bool, error) {
+	err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return false, nil
+	}
+
+	if err != nil {
+		slog.Warn("acquiring dispatch lock", "err", err)
+
+		return false, fmt.Errorf("acquiring dispatch lock: %w", err)
+	}
+
+	return true, nil
+}
+
+func removeDispatchStatus(dir string) error {
+	dir = filepath.Clean(dir)
+	parent, err := os.OpenRoot(filepath.Dir(dir))
+	if err != nil {
+		slog.Warn("opening dispatch cache", "err", err)
+
+		return fmt.Errorf("opening dispatch cache: %w", err)
+	}
+
+	defer parent.Close()
+	base := filepath.Base(dir)
+
+	for _, name := range []string{"status", "pid"} {
+		err = parent.Remove(filepath.Join(base, name))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("removing dispatch status", "err", err)
+
+			return fmt.Errorf("removing dispatch status: %w", err)
+		}
+	}
+
+	// Keep unrelated files in a shared status directory.
+	err = parent.Remove(base)
+	if err != nil && !errors.Is(err, syscall.ENOTEMPTY) && !errors.Is(err, os.ErrNotExist) {
+		slog.Warn("removing dispatch status directory", "err", err)
+
+		return fmt.Errorf("removing dispatch status directory: %w", err)
+	}
+
+	return nil
 }
 
 func writeDispatchPID(ctx context.Context, statusDir string) error {
@@ -350,6 +405,12 @@ func writeDispatchPID(ctx context.Context, statusDir string) error {
 		return fmt.Errorf("opening status directory: %w", err)
 	}
 	defer statusRoot.Close()
+
+	if err := statusRoot.Remove("status"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		slog.WarnContext(ctx, "clearing stale dispatch status", "err", err)
+
+		return fmt.Errorf("clearing stale dispatch status: %w", err)
+	}
 
 	if err := statusRoot.WriteFile("pid", fmt.Appendf(nil, "%d", os.Getpid()), 0o600); err != nil {
 		slog.WarnContext(ctx, "dispatch: writing pid file", "err", err)

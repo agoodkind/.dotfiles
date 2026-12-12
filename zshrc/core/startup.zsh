@@ -2,46 +2,43 @@
 # non-TTY early return, so agent shells never pay for install-lock, banner, or
 # notification display.
 
-# A live install may be writing shell state, so fall back to minimal startup
-# while the install flock is held. Returns success when startup should stop.
+function _dotfiles_lock_busy() {
+    local cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}"
+    local bin_dir="${DOTS_BINARY_DIR:-$cache_dir/dots/bin}"
+    local dots="${DOTS_BINARY:-$bin_dir/dots}"
+    if [[ ! -x "$dots" ]]; then
+        print -u2 -r -- "Cannot check the $1 lock without $dots"
+        return 2
+    fi
+    "$dots" lock-busy "$1"
+}
+
+# Only the installer removes its status directory.
 function _dotfiles_install_in_progress() {
-    local install_status_dir=~/.cache/dotfiles_install.lock
-    if [[ ! -d "$install_status_dir" ]]; then
+    if [[ ! -d ~/.cache/dotfiles_install.lock ]]; then
         return 1
     fi
-
-    local install_flock=~/.cache/dotfiles_install.flock
-    local install_lock_fd=-1
-
-    if [[ ! -e "$install_flock" ]]; then
-        rm -rf "$install_status_dir" 2>/dev/null || true
+    if _dotfiles_lock_busy install; then
+        print -P "%F{blue}↻ Another terminal is installing dotfiles. This shell uses minimal startup.%f"
+    elif (($? == 1)); then
         return 1
     fi
-
-    # The installer only creates this status directory after it acquires the
-    # install flock, so a busy flock means the install is still live.
-    zmodload -F zsh/system b:zsystem
-    if ! zsystem flock -t 0 -f install_lock_fd "$install_flock"; then
-        print -P "%F{blue}↻ dotfiles install is running in another terminal, so this shell is using minimal startup%f"
-        return 0
-    fi
-    zsystem flock -u $install_lock_fd
-
-    # If the flock is free, the marker directory is not enough on its own and
-    # can be cleaned up.
-    rm -rf "$install_status_dir" 2>/dev/null || true
-    return 1
+    return 0
 }
 
 # Show transient "running now" state from background dispatch.
 function _dotfiles_show_dispatch_banner() {
-    if [[ ! -d ~/.cache/dotfiles/dispatch.lock ]]; then
+    local cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles"
+    local status_file="$cache_dir/dispatch.lock/status"
+    if [[ ! -f "$status_file" ]]; then
         return 0
     fi
-
-    local update_type=""
-    if [[ -f ~/.cache/dotfiles/dispatch.lock/status ]]; then
-        update_type=$(<~/.cache/dotfiles/dispatch.lock/status)
+    if ! _dotfiles_lock_busy dispatch; then
+        return 0
+    fi
+    local update_type
+    if ! update_type=$(<"$status_file"); then
+        return 0
     fi
     if [[ "$update_type" == "weekly" ]]; then
         print -P "%F{blue}↻ weekly update running in background%f"
@@ -51,7 +48,7 @@ function _dotfiles_show_dispatch_banner() {
 }
 
 # Display all queued notifications from background processes, one per line.
-# Format on disk, written only by telemetry.Notify: timestamp|level|logfile|runid|message
+# Go and Zsh both write timestamp|level|logfile|runid|message.
 # The message is the final field and may itself contain '|'.
 function _dotfiles_show_notifications() {
     local notify_file="$HOME/.cache/dotfiles/notifications"

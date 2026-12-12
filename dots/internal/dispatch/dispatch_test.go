@@ -5,11 +5,45 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"goodkind.io/.dotfiles/internal/catalog"
 	"goodkind.io/.dotfiles/internal/telemetry"
 )
+
+func TestDispatchReportsLockErrors(t *testing.T) {
+	acquired, err := tryDispatchLock(-1)
+	if acquired || !errors.Is(err, syscall.EBADF) {
+		t.Fatalf("invalid lock descriptor returned acquired=%v, err=%v", acquired, err)
+	}
+}
+
+func TestDispatchClearsStaleStatusAndPreservesOtherFiles(t *testing.T) {
+	dir := t.TempDir()
+
+	for _, name := range []string{"status", "other"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("weekly"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := writeDispatchPID(t.Context(), dir); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := os.Stat(filepath.Join(dir, "status")); !os.IsNotExist(err) {
+		t.Fatalf("stale weekly status remains: %v", err)
+	}
+
+	if err := removeDispatchStatus(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := os.Stat(filepath.Join(dir, "other")); err != nil {
+		t.Fatalf("dispatch removed an unrelated file: %v", err)
+	}
+}
 
 func TestRunWorkersRejectsMissingCatalog(t *testing.T) {
 	t.Setenv("DOTFILES_CONFIG_DIR", t.TempDir())

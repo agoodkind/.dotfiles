@@ -73,6 +73,10 @@ func Main() int {
 //	exitCode := cli.Run([]string{"version"})
 //	fmt.Println(exitCode) // 0
 func Run(args []string) int {
+	if len(args) > 0 && args[0] == "lock-busy" {
+		return runLockBusy(args[1:])
+	}
+
 	logPath := os.Getenv(dotfilesLogEnvKey)
 	if logPath == "" {
 		logPath = filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", "dots.log")
@@ -343,6 +347,7 @@ func printUsage() {
 			"[--skip-cursor-sync] [--dry-run] [--use-defaults] [--strict]",
 	)
 	logInfo("  dots dispatch [worker...]")
+	logInfo("  dots lock-busy {install|dispatch}")
 	logInfo("  dots perf [log|history|arm-zprof|rebuild-path-cache]")
 	logInfo("  dots refresh-shell-caches")
 	logInfo("  dots cursor-sync")
