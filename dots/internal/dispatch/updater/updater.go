@@ -3,6 +3,7 @@ package updater
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -40,15 +41,6 @@ func Run(
 	dispatchLogger *telemetry.Logger,
 ) error {
 	ctx = telemetry.WithRun(ctx)
-	if _, isWorktree := gitdir.LinkedWorktree(ctx, dotfiles, dispatchLogger); isWorktree {
-		dispatchLogger.InfoContext(ctx, "updater: linked worktree, running sync dry run")
-		if statusDir != "" {
-			_ = os.WriteFile(filepath.Join(statusDir, "status"), []byte("sync"), 0o600)
-		}
-
-		return runSyncOnly(ctx, dotfiles, dispatchLogger)
-	}
-
 	notifyf := func(level string, message string) {
 		if err := telemetry.Notify(
 			level,
@@ -58,6 +50,22 @@ func Run(
 		); err != nil {
 			dispatchLogger.WarnContextWithErr(ctx, "notification write failed", err)
 		}
+	}
+
+	job := backgroundSync{
+		run:              syncer.Run,
+		upgrade:          upgradePackages,
+		notify:           notifyf,
+		logger:           dispatchLogger,
+		weeklyMarkerPath: weeklyMarkerPath,
+	}
+	if _, isWorktree := gitdir.LinkedWorktree(ctx, dotfiles, dispatchLogger); isWorktree {
+		dispatchLogger.InfoContext(ctx, "updater: linked worktree, running sync dry run")
+		if statusDir != "" {
+			_ = os.WriteFile(filepath.Join(statusDir, "status"), []byte("sync"), 0o600)
+		}
+
+		return job.execute(ctx, dotfiles, worktreeDryRun)
 	}
 
 	if !hasInternet(ctx) {
@@ -96,14 +104,7 @@ func Run(
 			_ = os.WriteFile(filepath.Join(statusDir, "status"), []byte("sync"), 0o600)
 		}
 
-		if err := runSyncOnly(ctx, dotfiles, dispatchLogger); err != nil {
-			dispatchLogger.WarnContextWithErr(ctx, "updater: sync step failed", err)
-			notifyf("warn", "Dotfiles sync completed with non-critical issues")
-		}
-
-		notifyf("success", "Dotfiles updated in background")
-
-		return nil
+		return job.execute(ctx, dotfiles, quickSync)
 	}
 
 	if !needsWeeklyUpdate(weeklyMarkerPath, weeklyHours) {
@@ -120,86 +121,83 @@ func Run(
 		_ = os.WriteFile(filepath.Join(statusDir, "status"), []byte("weekly"), 0o600)
 	}
 
-	if err := doWeeklyUpdate(ctx, dotfiles, weeklyMarkerPath, dispatchLogger); err != nil {
-		dispatchLogger.ErrorContextWithErr(ctx, "updater: weekly update failed", err)
-		notifyf("warn", "Weekly sync completed with non-critical issues")
+	return job.execute(ctx, dotfiles, weeklySync)
+}
+
+type syncMode int
+
+const (
+	quickSync syncMode = iota
+	weeklySync
+	worktreeDryRun
+)
+
+type backgroundSync struct {
+	run              func(context.Context, syncer.Options) error
+	upgrade          func(context.Context, *telemetry.Logger)
+	notify           func(string, string)
+	logger           *telemetry.Logger
+	weeklyMarkerPath string
+}
+
+func (job backgroundSync) execute(ctx context.Context, dotfiles string, mode syncMode) error {
+	if dotfiles != "" {
+		if err := os.Setenv(dotfilesEnvKey, dotfiles); err != nil {
+			slog.ErrorContext(ctx, "setting dotfiles directory", "err", err)
+
+			return fmt.Errorf("setting dotfiles directory: %w", err)
+		}
+	}
+
+	err := job.run(
+		ctx,
+		syncer.Options{
+			RepairMode:     mode == weeklySync,
+			QuickMode:      mode != weeklySync,
+			SkipGit:        true,
+			SkipNetwork:    false,
+			SkipCorpusSync: false,
+			SkipCursorSync: true,
+			DryRun:         mode == worktreeDryRun,
+			UseDefaults:    true,
+			StrictMode:     false,
+		},
+	)
+	if errors.Is(err, syncer.ErrSyncAlreadyRunning) {
+		job.logger.InfoContext(ctx, "Another sync is running. The updater skipped this sync.")
+
+		return nil
+	}
+
+	if err != nil {
+		job.logger.ErrorContextWithErr(ctx, "updater: sync failed", err)
+		job.notify("warn", "Background sync failed. Check the sync log.")
 
 		return err
 	}
 
-	notifyf("success", "Weekly sync completed (zinit, nvim, repair)")
+	if mode == worktreeDryRun {
+		return nil
+	}
+
+	if mode == quickSync {
+		job.notify("success", "Dotfiles updated in background")
+
+		return nil
+	}
+
+	job.logger.InfoContext(ctx, "updater: weekly sync exited successfully")
+	job.upgrade(ctx, job.logger)
+	if err := recordWeeklyUpdate(job.weeklyMarkerPath); err != nil {
+		return err
+	}
+
+	job.notify("success", "Weekly sync completed (zinit, nvim, repair)")
 
 	return nil
 }
 
-func runSyncOnly(ctx context.Context, dotfiles string, dispatchLogger *telemetry.Logger) error {
-	if dotfiles != "" {
-		_ = os.Setenv(dotfilesEnvKey, dotfiles)
-	}
-
-	runErr := syncer.Run(
-		ctx,
-		syncer.Options{
-			RepairMode:     false,
-			QuickMode:      true,
-			SkipGit:        true,
-			SkipNetwork:    false,
-			SkipCorpusSync: false,
-			SkipCursorSync: true,
-			DryRun:         false,
-			UseDefaults:    true,
-			StrictMode:     false,
-		},
-	)
-	if runErr != nil {
-		dispatchLogger.WarnContextWithErr(ctx, "updater: sync exited with non-zero status", runErr)
-		slog.WarnContext(ctx, "updater: sync exited with non-zero status", "err", runErr)
-
-		return fmt.Errorf("running sync: %w", runErr)
-	}
-
-	dispatchLogger.InfoContext(ctx, "updater: sync exited successfully")
-
-	return nil
-}
-
-func doWeeklyUpdate(
-	ctx context.Context,
-	dotfiles string,
-	weeklyMarkerPath string,
-	dispatchLogger *telemetry.Logger,
-) error {
-	if dotfiles != "" {
-		_ = os.Setenv(dotfilesEnvKey, dotfiles)
-	}
-
-	runErr := syncer.Run(
-		ctx,
-		syncer.Options{
-			RepairMode:     true,
-			QuickMode:      false,
-			SkipGit:        true,
-			SkipNetwork:    false,
-			SkipCorpusSync: false,
-			SkipCursorSync: true,
-			DryRun:         false,
-			UseDefaults:    true,
-			StrictMode:     false,
-		},
-	)
-	if runErr != nil {
-		dispatchLogger.WarnContextWithErr(
-			ctx,
-			"updater: weekly sync exited with non-zero status",
-			runErr,
-		)
-		slog.WarnContext(ctx, "updater: weekly sync exited with non-zero status", "err", runErr)
-
-		return fmt.Errorf("running weekly sync: %w", runErr)
-	}
-
-	dispatchLogger.InfoContext(ctx, "updater: weekly sync exited successfully")
-
+func upgradePackages(ctx context.Context, dispatchLogger *telemetry.Logger) {
 	zinitPath := filepath.Join(util.ZinitDir(), "zinit.zsh")
 	if _, err := os.Stat(zinitPath); err == nil {
 		_, _ = cmdexec.OutputWithLoggerAndEnv(
@@ -216,20 +214,34 @@ func doWeeklyUpdate(
 
 	doBrewUpgrade(ctx, dispatchLogger)
 	doAptUpgrade(ctx, dispatchLogger)
+}
 
-	now := strconv.FormatInt(clock.Now().Unix(), 10)
+func recordWeeklyUpdate(weeklyMarkerPath string) error {
 	if weeklyMarkerPath == "" {
-		if homeDir, homeErr := os.UserHomeDir(); homeErr == nil {
-			weeklyMarkerPath = filepath.Join(homeDir, ".cache", "dotfiles", "weekly_update")
+		homeDir, err := os.UserHomeDir()
+		if err != nil {
+			slog.Error("resolving weekly marker directory", "err", err)
+
+			return fmt.Errorf("resolving weekly marker directory: %w", err)
 		}
+
+		weeklyMarkerPath = filepath.Join(homeDir, ".cache", "dotfiles", "weekly_update")
 	}
 
-	if weeklyMarkerPath != "" {
-		cleanMarker := filepath.Clean(weeklyMarkerPath)
-		if markerRoot, rootErr := os.OpenRoot(filepath.Dir(cleanMarker)); rootErr == nil {
-			_ = markerRoot.WriteFile(filepath.Base(cleanMarker), []byte(now), 0o600)
-			_ = markerRoot.Close()
-		}
+	cleanMarker := filepath.Clean(weeklyMarkerPath)
+	markerRoot, err := os.OpenRoot(filepath.Dir(cleanMarker))
+	if err != nil {
+		slog.Error("opening weekly marker directory", "err", err)
+
+		return fmt.Errorf("opening weekly marker directory: %w", err)
+	}
+
+	defer markerRoot.Close()
+	now := strconv.FormatInt(clock.Now().Unix(), 10)
+	if err := markerRoot.WriteFile(filepath.Base(cleanMarker), []byte(now), 0o600); err != nil {
+		slog.Error("recording weekly update", "err", err)
+
+		return fmt.Errorf("recording weekly update: %w", err)
 	}
 
 	return nil

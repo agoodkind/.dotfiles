@@ -45,6 +45,9 @@ const (
 	dotfilesLogEnvKey = "DOTFILES_LOG"
 )
 
+// ErrSyncAlreadyRunning indicates that another process owns the sync lock.
+var ErrSyncAlreadyRunning = errors.New("sync already running")
+
 var commandLogger *telemetry.Logger
 
 // Run executes the full dotfiles sync pipeline with the given options.
@@ -68,13 +71,9 @@ func Run(ctx context.Context, options Options) error {
 	notify := newNotifier(ctx, logger, logPath)
 	worktreeLayout, isWorktree := forceWorktreeDryRun(ctx, dotfiles, &options, logger)
 
-	lockFile, flockFdInt, alreadyRunning, err := acquireSyncLock(ctx, logger)
+	lockFile, flockFdInt, err := acquireSyncLock(ctx, logger)
 	if err != nil {
 		return err
-	}
-
-	if alreadyRunning {
-		return nil
 	}
 
 	defer lockFile.Close()
@@ -236,43 +235,43 @@ func openSyncLogger() (*telemetry.Logger, string, error) {
 	return logger, logPath, nil
 }
 
-func acquireSyncLock(ctx context.Context, logger *telemetry.Logger) (*os.File, int, bool, error) {
+func acquireSyncLock(ctx context.Context, logger *telemetry.Logger) (*os.File, int, error) {
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
-		return nil, 0, false, fmt.Errorf("resolving home directory: %w", err)
+		return nil, 0, fmt.Errorf("resolving home directory: %w", err)
 	}
 
 	if err := os.MkdirAll(filepath.Clean(filepath.Join(homeDir, ".cache")), 0o755); err != nil {
-		return nil, 0, false, fmt.Errorf("creating cache directory: %w", err)
+		return nil, 0, fmt.Errorf("creating cache directory: %w", err)
 	}
 
 	lockPath := filepath.Join(homeDir, ".cache", "dotfiles_sync.flock")
 	lockFile, err := os.OpenFile(filepath.Clean(lockPath), os.O_CREATE|os.O_RDWR, 0o666)
 	if err != nil {
-		return nil, 0, false, fmt.Errorf("opening sync lock file: %w", err)
+		return nil, 0, fmt.Errorf("opening sync lock file: %w", err)
 	}
 
 	flockFd := lockFile.Fd()
 	if uint64(flockFd) > uint64(^uint(0)>>1) {
 		_ = lockFile.Close()
-		return nil, 0, false, fmt.Errorf("lock file descriptor %d exceeds int bounds", flockFd)
+		return nil, 0, fmt.Errorf("lock file descriptor %d exceeds int bounds", flockFd)
 	}
 
 	flockFdInt := int(flockFd)
 	if err := syscall.Flock(flockFdInt, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = lockFile.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			logger.InfoContext(ctx, "sync already running, exiting")
-			return nil, 0, true, nil
+			logger.WarnContext(ctx, "Another sync is running. This sync did not run.")
+			return nil, 0, ErrSyncAlreadyRunning
 		}
 
 		logger.WarnContextWithErr(ctx, "flock acquire failed", err)
 		slog.WarnContext(ctx, "flock acquire failed", "err", err)
 
-		return nil, 0, false, fmt.Errorf("acquiring sync lock: %w", err)
+		return nil, 0, fmt.Errorf("acquiring sync lock: %w", err)
 	}
 
-	return lockFile, flockFdInt, false, nil
+	return lockFile, flockFdInt, nil
 }
 
 type syncStep = func(string, bool, func(context.Context) error) error

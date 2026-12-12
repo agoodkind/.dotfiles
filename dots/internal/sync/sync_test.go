@@ -1,7 +1,7 @@
 package sync
 
 import (
-	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,10 +33,8 @@ func TestRunExitsWhenSyncLockIsHeld(t *testing.T) {
 		t.Fatalf("holding sync lock: %v", err)
 	}
 
-	defer syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
-
 	err = Run(
-		context.Background(),
+		t.Context(),
 		Options{
 			QuickMode:      true,
 			SkipGit:        true,
@@ -45,8 +43,8 @@ func TestRunExitsWhenSyncLockIsHeld(t *testing.T) {
 			UseDefaults:    true,
 		},
 	)
-	if err != nil {
-		t.Fatalf("Run returned error while sync lock was held: %v", err)
+	if !errors.Is(err, ErrSyncAlreadyRunning) {
+		t.Fatalf("Run returned %v, want ErrSyncAlreadyRunning", err)
 	}
 
 	logBytes, err := os.ReadFile(logPath)
@@ -55,7 +53,7 @@ func TestRunExitsWhenSyncLockIsHeld(t *testing.T) {
 	}
 
 	logContent := string(logBytes)
-	if !strings.Contains(logContent, "sync already running, exiting") {
+	if !strings.Contains(logContent, "Another sync is running. This sync did not run.") {
 		t.Fatalf("sync log did not contain lock skip message:\n%s", logContent)
 	}
 
@@ -66,5 +64,13 @@ func TestRunExitsWhenSyncLockIsHeld(t *testing.T) {
 	notificationPath := filepath.Join(homeDirectory, ".cache", "dotfiles", "notifications")
 	if _, err := os.Stat(notificationPath); !os.IsNotExist(err) {
 		t.Fatalf("notification file exists after lock skip: %v", err)
+	}
+
+	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatalf("releasing sync lock: %v", err)
+	}
+
+	if err := Run(t.Context(), Options{DryRun: true}); err != nil {
+		t.Fatalf("sync after lock release: %v", err)
 	}
 }

@@ -30,9 +30,10 @@ const (
 	dotfilesEnvKey    = "DOTDOTFILES"
 	dotfilesLogEnvKey = "DOTFILES_LOG"
 
-	exitOK    = 0
-	exitError = 1
-	exitUsage = 2
+	exitOK       = 0
+	exitError    = 1
+	exitUsage    = 2
+	exitSyncBusy = 75
 
 	cmdSync               subcommand = "sync"
 	cmdDispatch           subcommand = "dispatch"
@@ -66,6 +67,7 @@ func Main() int {
 //
 // It opens the configured log file, routes args to the matching subcommand,
 // and returns 0 on success, 1 on runtime errors, or 2 on usage errors.
+// A manual sync returns 75 when another process owns the sync lock.
 //
 // Example:
 //
@@ -177,6 +179,10 @@ func runSync(args []string) int {
 			StrictMode:     *strictMode,
 		},
 	)
+	if errors.Is(err, syncer.ErrSyncAlreadyRunning) {
+		return exitSyncBusy
+	}
+
 	if err != nil {
 		logError("sync failed", err)
 
