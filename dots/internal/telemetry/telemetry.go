@@ -11,8 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"charm.land/bubbles/v2/spinner"
-	tea "charm.land/bubbletea/v2"
+	"golang.org/x/term"
 	"goodkind.io/.dotfiles/internal/clock"
 	"goodkind.io/gklog/correlation"
 )
@@ -115,11 +114,14 @@ type Logger struct {
 	stderr     io.Writer
 
 	interactive bool
-	spinProgram *tea.Program
 }
 
 // NewLogger creates and opens a Logger that writes structured JSON logs to logPath.
 func NewLogger(logPath string) (*Logger, error) {
+	return newLogger(logPath, os.Stdout)
+}
+
+func newLogger(logPath string, stdout *os.File) (*Logger, error) {
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
 		slog.Error("telemetry: NewLogger: creating log directory", "path", logPath, "err", err)
 		return nil, fmt.Errorf("creating log directory: %w", err)
@@ -145,18 +147,16 @@ func NewLogger(logPath string) (*Logger, error) {
 		filePath:    logPath,
 		logFile:     logFile,
 		slogLogger:  slog.New(correlatedHandler),
-		stdout:      os.Stdout,
+		stdout:      stdout,
 		stderr:      os.Stderr,
-		interactive: isTTY(os.Stdout),
-		spinProgram: nil,
+		interactive: term.IsTerminal(int(stdout.Fd())),
 	}, nil
 }
 
-// Close flushes any in-progress spinner and closes the underlying log file.
+// Close closes the underlying log file.
 func (l *Logger) Close() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.stopSpinnerLocked()
 	if err := l.logFile.Close(); err != nil {
 		slog.Error("telemetry: Close: closing log file", "err", err)
 		return fmt.Errorf("closing log file: %w", err)
@@ -165,25 +165,23 @@ func (l *Logger) Close() error {
 	return nil
 }
 
-// Section starts a named section header and returns a stop function.
+// Section writes a section header.
 func (l *Logger) Section(title string) func() {
 	return l.SectionContext(context.Background(), title)
 }
 
-// SectionContext starts a named section header with context and returns a stop function.
+// SectionContext writes the header synchronously. Callers can still defer
+// the completion callback.
 func (l *Logger) SectionContext(ctx context.Context, title string) func() {
 	lines := strings.Repeat("═", 56)
 	if l.interactive {
 		l.logStructured(ctx, "SECTION", slog.LevelInfo, title, slog.String("stream", "stdout"))
-		l.writeRaw(l.stdout, fmt.Sprintf("\n%s%s%s", colorBlue, lines, colorReset))
-		l.writeRaw(l.stdout, fmt.Sprintf("%s%s%s", colorBlue, title, colorReset))
-		l.startSpinner(ctx, title)
-
-		return l.stopSpinner
+		header := colorBlue + lines + colorReset + "\n" + colorBlue + title + colorReset
+		l.write(l.stdout, "\n"+header)
+	} else {
+		l.InfoContext(ctx, lines)
+		l.InfoContext(ctx, title)
 	}
-
-	l.InfoContext(ctx, lines)
-	l.InfoContext(ctx, title)
 
 	return func() {}
 }
@@ -363,20 +361,6 @@ func (l *Logger) logStructured(
 func (l *Logger) write(stream io.Writer, message string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.interactive {
-		l.stopSpinnerLocked()
-	}
-
-	l.writeLine(stream, message)
-}
-
-func (l *Logger) writeRaw(stream io.Writer, message string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.writeLine(stream, message)
-}
-
-func (l *Logger) writeLine(stream io.Writer, message string) {
 	_, _ = fmt.Fprintln(stream, message)
 }
 
@@ -395,76 +379,13 @@ func (l *Logger) PrintTTYLineContext(ctx context.Context, plain string, ttyStyle
 	}
 
 	l.logStructured(ctx, "TTY", slog.LevelInfo, plain, slog.String("stream", "stdout"))
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.interactive {
-		l.stopSpinnerLocked()
-	}
 
 	out := plain
 	if l.interactive && ttyStyled != "" && os.Getenv("NO_COLOR") == "" {
 		out = ttyStyled
 	}
 
-	_, _ = fmt.Fprintln(l.stdout, out)
-}
-
-func (l *Logger) startSpinner(ctx context.Context, message string) {
-	if !l.interactive {
-		return
-	}
-
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.spinProgram != nil {
-		return
-	}
-
-	m := sectionSpinnerModel{
-		spinner: spinner.New(spinner.WithSpinner(spinner.Dot)),
-		title:   message,
-	}
-	spinProgram := tea.NewProgram(
-		m,
-		tea.WithOutput(l.stdout),
-		tea.WithInput(nil),
-		tea.WithoutSignalHandler(),
-		tea.WithoutRenderer(),
-	)
-	l.spinProgram = spinProgram
-	go func() {
-		defer func() {
-			if recovered := recover(); recovered != nil {
-				l.ErrorContextWithErr(ctx, "spinner crashed", fmt.Errorf("panic: %v", recovered))
-			}
-		}()
-		_, _ = spinProgram.Run()
-	}()
-}
-
-func (l *Logger) stopSpinner() {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.stopSpinnerLocked()
-}
-
-func (l *Logger) stopSpinnerLocked() {
-	if l.spinProgram == nil {
-		return
-	}
-
-	l.spinProgram.Quit()
-	l.spinProgram.Wait()
-	l.spinProgram = nil
-}
-
-func isTTY(output *os.File) bool {
-	info, err := output.Stat()
-	if err != nil {
-		return false
-	}
-
-	return info.Mode()&os.ModeCharDevice != 0
+	l.write(l.stdout, out)
 }
 
 func streamName(stream io.Writer) string {
@@ -533,26 +454,4 @@ func appendLine(path string, line string) error {
 	}
 
 	return nil
-}
-
-type sectionSpinnerModel struct {
-	spinner spinner.Model
-	title   string
-}
-
-func (m sectionSpinnerModel) Init() tea.Cmd {
-	return func() tea.Msg {
-		return m.spinner.Tick()
-	}
-}
-
-func (m sectionSpinnerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	updated, cmd := m.spinner.Update(msg)
-	m.spinner = updated
-
-	return m, cmd
-}
-
-func (m sectionSpinnerModel) View() tea.View {
-	return tea.NewView(fmt.Sprintf("%s %s", m.spinner.View(), m.title))
 }

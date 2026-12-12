@@ -88,6 +88,64 @@ func TestNotifyWritesTimestampedNotification(t *testing.T) {
 	}
 }
 
+func TestRedirectedSectionUsesNoninteractiveLogging(t *testing.T) {
+	dir := t.TempDir()
+	devNull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer devNull.Close()
+
+	file, err := os.CreateTemp(dir, "output")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	defer writer.Close()
+
+	for _, output := range []*os.File{devNull, file, writer} {
+		logPath := filepath.Join(dir, filepath.Base(output.Name())+".log")
+		logger, err := newLogger(logPath, output)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		done := logger.SectionContext(t.Context(), "Updating git repo")
+		done()
+		if err := logger.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		data, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if !strings.Contains(string(data), `"level_label":"INFO"`) ||
+			!strings.Contains(string(data), `"msg":"Updating git repo"`) {
+			t.Errorf("expected noninteractive section for %s, got %s", output.Name(), data)
+		}
+	}
+}
+
+func TestInteractiveSectionCompletesImmediately(t *testing.T) {
+	var output strings.Builder
+	logger := &Logger{stdout: &output, interactive: true}
+	done := logger.SectionContext(t.Context(), "Updating git repo")
+	done()
+	logger.Info("Next step")
+	want := colorBlue + "Updating git repo" + colorReset + "\ninfo Next step"
+	if !strings.Contains(output.String(), want) {
+		t.Fatalf("expected a colored heading followed by the next step, got %q", output.String())
+	}
+}
+
 func TestLoggerEmitsCorrelationIDsToFile(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "sync.log")
 	logger, err := NewLogger(logPath)
