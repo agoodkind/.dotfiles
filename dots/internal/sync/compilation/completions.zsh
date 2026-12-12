@@ -2,7 +2,12 @@
 set -e
 set -u
 
-fpath=("$1" $fpath)
+fpath=(
+    "${XDG_CACHE_HOME:-$HOME/.cache}/zinit/completions"
+    "${XDG_DATA_HOME:-$HOME/.local/share}/zinit/completions"
+    "$1"
+    $fpath
+)
 autoload -Uz compinit
 dump_file="$2"
 compinit -i -d "$dump_file"

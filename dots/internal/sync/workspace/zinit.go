@@ -261,6 +261,14 @@ func UpdateZinitPlugins(ctx context.Context, logger *telemetry.Logger) error {
 		return errZshUnavailable
 	}
 
+	cache, err := os.MkdirTemp("", "dots-zinit-completions-*")
+	if err != nil {
+		slog.WarnContext(ctx, "creating temporary completion directory", "err", err)
+
+		return fmt.Errorf("creating temporary completion directory: %w", err)
+	}
+	defer os.RemoveAll(cache)
+
 	output, err := cmdexec.OutputWithLoggerAndEnv(
 		ctx,
 		logger,
@@ -270,6 +278,7 @@ func UpdateZinitPlugins(ctx context.Context, logger *telemetry.Logger) error {
 		zinitUpdateScript,
 		"zsh",
 		filepath.Join(util.ZinitDir(), zinitScriptFileName),
+		filepath.Join(cache, ".zcompdump"),
 	)
 	if err != nil {
 		slog.WarnContext(ctx, "workspace: updating Zinit and its plugins", "err", err)

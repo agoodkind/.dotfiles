@@ -1,5 +1,9 @@
 #!/usr/bin/env zsh
 
+# Bulk updates remove the dump before running compinit with a different fpath.
+typeset -gA ZINIT
+ZINIT[ZCOMPDUMP_PATH]="${2:?Specify a temporary completion dump}"
+
 if ! source "${1:?Specify the path to zinit.zsh}"; then
     print -u2 -- "Cannot load Zinit from $1"
     exit 1

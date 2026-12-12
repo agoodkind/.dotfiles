@@ -213,6 +213,8 @@ func TestZinitUpdateAndCompile(t *testing.T) {
 			tc.name,
 			func(t *testing.T) {
 				dir := zinitTestHome(t)
+				dump := filepath.Join(os.Getenv("HOME"), ".zcompdump")
+				zinitTestFile(t, dump, "interactive cache")
 				t.Setenv("UPDATE_EXIT", tc.updateExit)
 				t.Setenv("COMPILE_EXIT", tc.compileExit)
 				zinitTestFile(t, filepath.Join(dir, zinitScriptFileName), string(fixture))
@@ -232,6 +234,7 @@ func TestZinitUpdateAndCompile(t *testing.T) {
 					t.Fatalf("expected exit %d, got %v", tc.wantExit, err)
 				}
 
+				checkZinitTestFile(t, dump, "interactive cache")
 				checkZinitTestFile(t, filepath.Join(os.Getenv("HOME"), "calls"), tc.calls)
 			},
 		)

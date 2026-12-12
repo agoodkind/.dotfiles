@@ -7,6 +7,7 @@ zinit() {
     print -r -- "$*" >>"$HOME/calls"
     case "$*" in
         "update --all --quiet")
+            print -r -- "temporary dump" >"${ZINIT[ZCOMPDUMP_PATH]:-$HOME/.zcompdump}"
             return "$UPDATE_EXIT"
             ;;
         "compile --all")
