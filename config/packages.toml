@@ -1,7 +1,6 @@
 # Package lists per package manager. Read at runtime by internal/catalog.
 [packages]
 common_packages = [
-    "ack",
     "ansible",
     "ansible-lint",
     "aria2",
@@ -27,14 +26,12 @@ common_packages = [
     "jq",
     "less",
     "mosh",
-    "most",
     "moreutils",
     "msmtp",
     "openssh",
     "pandoc",
     "pv",
     "python3",
-    "rename",
     "rg",
     "rsync",
     "ruby",
@@ -53,7 +50,6 @@ common_packages = [
 ]
 
 apt_specific = [
-    "ack-grep",
     "build-essential",
     "gpg",
     "ipcalc-ng",
@@ -75,7 +71,6 @@ apt_specific = [
 ubuntu_ppas = [
     "ppa:git-core/ppa",
     "ppa:zhangsongcui3371/fastfetch",
-    "ppa:fujiapple/trippy",
 ]
 
 snap_packages = ["neovim"]
@@ -99,7 +94,6 @@ brew_specific = [
     "ssh-copy-id",
     "tokei",
     "tree-sitter",
-    "trippy",
     "wireguard-go",
     "wireguard-tools",
     "xq",

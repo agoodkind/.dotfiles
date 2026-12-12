@@ -62,17 +62,6 @@ arch_arm64 = "aarch64"
 archive_ext = ".deb"
 
 [[tool]]
-id = "trippy"
-bin = "trip"
-repo = "fujiapple852/trippy"
-install_method = "github-release"
-platforms = ["linux"]
-os_linux = "unknown-linux-gnu"
-arch_amd64 = "x86_64"
-arch_arm64 = "aarch64"
-archive_ext = ".tar.gz"
-
-[[tool]]
 id = "procs"
 bin = "procs"
 repo = "dalance/procs"
