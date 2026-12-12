@@ -104,137 +104,235 @@ Reviewers familiar with the issue should recognize the PR from its title alone. 
 | Fix warehouse outage | Fix missing orders in CSV exports over 100 rows |
 | Add a backorder flag | Let customers backorder products at participating stores |
 
-## Step 5: Draft The Body
+## Step 5: Draft a PR Description
 
-Write for a lightly technical reviewer who may have no prior context. The reviewer should understand the behavioral or qualitative change in one pass.
+Write for a lightly technical reviewer who may lack prior context. Apply {{.Rule "writing"}} to every title and description.
 
-Every PR, including a small fix, must include a `### Problem` or `### New feature` heading followed by a `### Changes` heading.
+Every PR, including a small fix, needs a `### Problem` or `### New feature` heading followed by `### Changes`. Write connected prose under both headings.
 
-When someone discovers a separate issue during an investigation, incident, or project, add `### Background` before `### Problem` or `### New feature` if the context helps reviewers understand why this work began.
+1. Under `Problem` or `New feature`, open with an existing problem or unmet need. Explain its cause and any consequence that helps reviewers understand why it matters. Use evidence from Step 3 and never invent motivation.
+2. Under `Changes`, prefer “This PR” or a similar opening that clearly introduces what this change adds, removes, or modifies. Use “This change,” “This fix,” or “This update” when one reads more naturally. When a direct explanation is clearer, begin with an actor or a condition that triggers a specific action.
 
-Explain what prompted the original work, what someone observed, and how that observation led to the issue this PR addresses. Link to relevant incident reports, discussions, tickets, or findings where they support the explanation. Include only enough background to connect the two issues without implying that this PR resolves the original one.
+Explain what people or systems can do afterward, what happens automatically, and when each change takes effect. Avoid “Users now,” repetitive openings, vague references to a PR as “it,” and claims that imply deployment has already occurred. When a setting controls behavior, verify its name and value in source code and explain who can set it and what happens when they do.
 
-Use inline links where immediate source context helps explain a claim. Group the remaining links in a compact `References` section at the top or bottom of the description, and link each source once. Add `Impact` or `Demo` only when the section provides distinct information needed for review.
+### Give reviewers enough context
 
-Write the main explanation in connected prose under both headings.
+If a larger investigation, incident, or project uncovered a separate issue, add `### Background` before `Problem` or `New feature` when that context helps reviewers. Explain what prompted that work, what someone observed, and how that finding led to this PR. Link to relevant evidence without suggesting that this PR resolves a broader issue.
 
-1. Under `Problem` or `New feature`, state the existing problem and its cause: "People lose their edits because the form reloads saved values after a failed save." Add the concrete consequence when it helps explain the problem.
-2. Under `Changes`, prefer “This PR” followed by a verb that states what the change adds, removes, or modifies. Explain what people or systems can do afterward, what happens automatically, and when the change takes effect. Avoid implying that the change has already taken effect.
+Read each opening sentence under `Problem` or `New feature` on its own. It must identify a problem or unmet need even when `Background` comes first. Save openings such as “This PR adds” for `Changes`.
 
-Avoid “Users now” and similar claims throughout `Changes`. In later sentences, explain the specific action or condition instead of repeating “This PR” or referring to the PR as “it.” When a setting controls the behavior, verify the setting and value in the source and explain who can set it and what happens when they do.
+Follow Apple Human Interface Guidelines for clear, accessible language. Use familiar terms and active verbs, keep related ideas together, and cut repetition. Avoid starting sentences with a definite article followed by a component or artifact name. Rewrite whole sentences to preserve natural grammar.
 
-When a change requires manual action, monitoring, coordination with another PR, or waiting for a specific condition before proceeding, add a separate section after `### Changes`.
+Explain system behavior and leave line-by-line implementation details in code review. When a tradeoff matters, explain which requirement led to it and how it affects users or operators. Include relevant decisions about retiring a system, changing an authoritative data source, or adopting a new API contract. Add `Impact` or `Demo` only when it contributes distinct information.
 
-Choose a heading that fits the work, such as `### Rollout instructions`, `### Post-merge instructions`, `### Deployment instructions`, or `### Merge order`.
+### Separate instructions from behavior
 
-Explain what happens automatically when the PR merges, what someone must do next, and how to determine when it is safe to proceed. When timing or ordering matters, explain what would happen if someone proceeded too early.
+When someone must take action, monitor a deployment, coordinate PRs, or wait for a specific condition, add a separate section after `Changes`. Choose a heading that fits, such as `### Rollout instructions`, `### Post-merge instructions`, `### Deployment instructions`, `### Installation instructions`, or `### Merge order`. Omit this section when a change requires neither action nor supervision.
 
-Link directly to relevant dashboards, deployment workflows, dependent PRs, and feature flags. Verify each dependency against the actual deployment behavior.
+Distinguish possible consequences from observed failures. Explain what merging triggers automatically, who must act next, and how to tell when it is safe to proceed. Explain any risk of acting too early before giving instructions. Verify dependencies against actual workflow behavior and link directly to dashboards, deployment jobs, dependent PRs, and feature flags.
 
-Omit this section when the change does not require additional action or supervision.
+When several feature flags control a rollout, use a table to show activation order, exact flag identifiers, links to their settings, and what each flag enables. Give each destination distinct link text.
 
-Use this structure for a bug, limitation, or maintenance change:
+### Report completed verification
 
-```markdown
-<!-- This template uses fictional behavior and placeholder links. -->
-### Problem
+Include `### Testing` or `### Validation` only for meaningful checks someone completed. Use past tense to explain who performed each check, where it ran, what they did, and what they observed. Use first person for personal observations or identify a specific actor, such as QA or a CI job. Keep outstanding requests under a separate heading such as `### Reviewer checks`.
 
-A user or system experiences a concrete problem because of the existing behavior or constraint. Explain the consequence when it adds useful context.
+Link directly to supporting CI jobs, environments, recordings, or artifacts when available. Include a baseline, units, and relevant test conditions for measurements. Distinguish observed results from expectations, and label illustrative data or mockups.
 
-### Changes
+Relevant evidence can include command output, simulator results, deployed checks, smoke tests, screenshots, or recordings. Unit tests alone, linting, formatting, static checks, and source searches do not qualify. Ask before including a check if its relevance remains unclear. Mention missing verification only when it materially affects review risk.
 
-This PR changes the relevant behavior. Explain the resulting capability or recovery.
+### Link supporting evidence
 
-### References
+Use inline links beside claims they support. Group other review sources in a compact `### References` section at either end of a description. Link each source once and explain any requirement, decision, or contract reviewers need to evaluate.
 
-- Ticket: [TICKET-12345](https://agency.ticketing.net/browse/TICKET-12345)
-- Reference: [Applicable requirements or API contract](https://example.com/reference/contract)
-```
+Use descriptive labels such as `Design`, `Source`, `Reference`, `Stacked on`, `Depends on`, `Dashboard`, `Artifact`, or `Related` when a link’s purpose would otherwise be unclear. Omit sources used only for preparation. Use plain link text and reserve backticks for unlinked symbols, filenames, endpoints, metrics, and other code identifiers.
 
-For a new capability, use this shape instead:
+### Choose supporting details
 
-```markdown
-<!-- This template uses fictional behavior and placeholder links. -->
-### New feature
+Choose a visual when it helps reviewers answer a specific question and place it beside a sentence that explains what to look for. Introduce each visual with a natural sentence ending in a colon. Avoid extra headings or bold captions when surrounding prose already provides context.
 
-A user or system cannot complete a concrete workflow because a needed capability is missing.
+- Use Mermaid for dependencies, decisions, or sequences of operations.
+- Use before-and-after tables for changes in behavior, configuration, or measurements. Keep inputs consistent across comparisons.
+- Show representative payloads, configuration diffs, or terminal output when reviewers need to inspect exact values.
+- Use screenshots or recordings for visible changes. Follow Step 7 for attachments and include relevant behavior, environment, and descriptive alt text.
 
-### Changes
-
-This PR adds the capability. Explain what the user or system can do afterward.
-
-### References
-
-- Ticket: [TICKET-12345](https://agency.ticketing.net/browse/TICKET-12345)
-- Reference: [Applicable requirements or API contract](https://example.com/reference/contract)
-```
-
-
-Before showing or publishing the draft, read the first sentence under `Problem` or `New feature` on its own. That sentence must identify the existing problem or unmet need even when `Background` comes first. Save openings such as “This PR adds…” for `Changes`. Use evidence from Step 3 and do not invent a problem to fill the structure.
-
-Apply {{.Rule "writing"}} in addition to the pull request-specific rules below.
-
-Writing rules:
-
-- Write PR prose as if it must pass review against Apple Human Interface Guidelines writing guidance: use simple plain language, fit the reviewer's context, write for accessibility, avoid jargon unless it is necessary, and leave no ambiguous claims.
-- Write every sentence as if Apple Marketing will critically review it for clarity, precision, restraint, and polish.
-- Explain the problem before the solution in complete, connected sentences with concrete subjects and verbs. Retain background and links that help a reviewer understand or verify the change, while removing narration, filler, repetition, and unasked recommendations.
-- Leave out every non-load-bearing detail. If a detail does not help the reviewer understand, verify, or safely ship the change, cut it.
-- Reject bloviating. `Bloviate` means to write verbosely and windily, so remove pompous, inflated, self-important, or low-substance prose.
-- Keep each paragraph readable, avoid densely packed formatting. Optimize for quick scanning of the PR description from a distance.
-- Prefer everyday product or system nouns before code names, especially in the first explanation.
-- When a sentence reads more clearly with the action, condition, or person first, start there instead of routinely opening with “The” and a component name.
-- Explain related operations together when their order or interaction determines what people experience. When a decision involves a tradeoff, explain which requirement led to it and how the resulting limitation affects users or operators.
-- Explain why the change exists, not only what changed. If linked context says the old path is being retired, a new system is becoming the source of truth, or an event/API is now the official contract, include that reason.
-- Include only details that help the reviewer understand, verify, or safely ship the PR.
-- The PR description gives high-level context. The PR diff shows the code change.
-- Do not add irrelevant adjacent context just because it is available.
-- Include a `### Testing` section only when actual material verification was run. Material verification includes meaningful commands, simulator checks, deployed checks, screenshots or videos, smoke tests, and other concrete evidence. If you are unsure whether the evidence is material, ask before adding `### Testing`. DO NOT ADD non-material checks like "lints passed", "rg found x", or anything that isn't directly related to the behavior of the change itself.
-- Unit tests alone do NOT qualify as material verification. Do not include them in the PR narration.
-- Linting, formatting, and static checks do NOT qualify as material verification. Do not include them in the PR narration.
-- Do not mention unavailable test output, unrun tests, or missing verification unless it materially changes review risk.
-- Keep implementation detail at the system level, not line-by-line.
-
-Link and Markdown rules:
-
-- Include links that help the reviewer understand or review the PR, including tickets, design docs, dashboards, artifacts, stacked PRs, dependency PRs, and related historical PRs when they are actually relevant.
-- Include source discussions and reference documentation when they establish a requirement, explain a design decision, or define a contract that the reviewer must assess. Explain the relevant finding or decision in the body and use the link to identify its source.
-- Label non-obvious links by review purpose, such as `Design`, `Source`, `Reference`, `Stacked on`, `Depends on`, `Dashboard`, `Artifact`, or `Related`.
-- Do not include prep-only sources or sample inputs used only to draft the body.
-- Do not combine backticks and hyperlinks. If text is hyperlinked, leave the link text plain because many Markdown renderers break backticked link text.
-- Use backticks around unlinked symbols, classes, files, endpoints, flow IDs, metrics, and other code-like anchors.
-
-Media rules:
-
-- Attach relevant photo, screenshot, or video proof with the procedure in Step 7. State the observed behavior and environment beside the media.
-- Pair visual comparisons with short captions that tell reviewers what to inspect.
-
-### Choose a format for supporting details
-
-When reviewers need to consider distinct effects independently, present them as a short list. A compact Mermaid diagram can clarify how components depend on each other or when operations run.
-
-Use a table when a side-by-side comparison makes measurements, configurations, behavior, contracts, workflows, or visual changes easier to assess. Each row should show a result, risk, or constraint that matters to reviewers. Omit file and symbol inventories and avoid repeating details that reviewers can already see in the prose or diff.
+Present independent effects in a short list. Keep essential instructions visible and use collapsible sections for lengthy supporting output. Omit visuals that repeat nearby prose, duplicate another visual, or list files and symbols reviewers can inspect in a diff.
 
 ## Examples
 
-Adapt these fictional examples to the current PR's behavior and replace placeholder links with verified review sources.
+Use fictional organizations, products, services, repositories, ticket IDs, configuration values, and links in skill examples. Preserve realistic technical relationships while removing identifying details.
 
-### Problem Before Change
+All scenarios, measurements, and links below serve as illustrations. For a real PR, use verified facts and replace sample links with accessible review sources.
+
+### Automatic updates and one-time setup
+
+````markdown
+Title: Automatically update background servers when idle
+
+### New feature
+
+Our command-line client checks for new fork releases at startup, but its background server checks for official releases. Installing a fork release with `--from-cli` disables automatic updates.
+
+### Changes
+
+This PR lets managed servers check hourly for fork releases and install verified updates automatically. While idle connections do not delay scheduled restarts, a server postpones a restart if a turn is in progress, a conversation has queued prompts, or a request still needs a response.
+
+For each new release, an updater follows these steps:
+
+```mermaid
+flowchart TD
+    A[Verify a new fork release] --> B{Is any work pending?}
+    B -->|Yes| C[Wait five seconds]
+    C --> B
+    B -->|No| D[Restart server]
+    D --> E[Confirm a successful response]
+```
+
+### Installation instructions
+
+Initial installation immediately restarts a running background server, even during active sessions.
+
+After installing a compatible client release, wait until all work finishes before running this command once.
+
+```sh
+examplectl server update --from-cli
+```
+````
+
+### Package verification
+
+```markdown
+Title: Fix daemon installation from fork releases
+
+### Problem
+
+`examplectl server update --from-cli` rejects fork release `2.4.0+custom.2` because its package metadata reports `2.4.0`, while its signed executable reports `2.4.0+custom.2`.
+
+### Changes
+
+This fix includes fork revisions in package metadata and verifies that package and executable versions match before publication.
+
+During cleanup, our installer recognizes both version formats and skips packages with conflicting fork revisions.
+
+### Testing
+
+On a development machine, I tested installation before and after correcting package metadata. Both attempts used an identical signed executable.
+
+Installation results:
+
+| Package version | Executable version | Result |
+| --- | --- | --- |
+| `2.4.0` | `2.4.0+custom.2` | Rejected |
+| `2.4.0+custom.2` | `2.4.0+custom.2` | Accepted |
+
+After installation, I confirmed that an isolated daemon started successfully with version `2.4.0+custom.2`.
+```
+
+### Automatic deployment
+
+````markdown
+Title: [ACME-205] Show infrastructure previews and deployment results on pull requests
+
+### New feature
+
+Reviewers cannot preview infrastructure changes before merging a PR or see whether deployment succeeded afterward. Our CI workflow currently submits deployment jobs only after merge and does not report results on pull requests.
+
+### Changes
+
+This PR adds automatic plan previews and deployment summaries to pull requests in `example-org/infrastructure`.
+
+When someone opens or updates a PR targeting `main` from a branch in this repository, CI requests a plan for each affected workspace. Subsequent commits cancel any pending previews and update a single PR comment with fresh results.
+
+After merge, CI waits up to 30 minutes for deployment jobs to finish and posts a summary with links to individual jobs.
+
+CI updates each pull request in two stages:
+
+```mermaid
+sequenceDiagram
+    participant PR as Pull request
+    participant CI as CI workflow
+    participant D as Deployment service
+    rect rgb(225, 238, 255)
+        Note over PR,D: Before merge
+        PR->>CI: Open or update PR
+        CI->>D: Request plans for affected workspaces
+        D-->>CI: Return proposed changes
+        CI-->>PR: Update plan preview
+    end
+    rect rgb(223, 245, 227)
+        Note over PR,D: After merge
+        PR->>CI: Merge into main
+        CI->>D: Submit deployment jobs
+        D-->>CI: Return deployment results
+        CI-->>PR: Post deployment summary
+    end
+```
+
+### References
+
+- Ticket: [ACME-205](https://example.com/issues/ACME-205)
+- Depends on: [Plan and deployment comments](https://example.com/pull/201)
+- Depends on: [Authentication for preview plans](https://example.com/pull/202)
+````
+
+### Performance improvements
+
+```markdown
+Title: Reduce CI delays caused by timeout tests
+
+### Problem
+
+Pull request checks take nearly two minutes to complete because several tests wait for real timeouts of up to 60 seconds.
+
+### Changes
+
+This PR lets tests advance a simulated clock to exercise timeout behavior without waiting for real time to pass. Production timeout settings remain unchanged.
+
+### Testing
+
+A [CI job](https://example.com/ci/runs/482/jobs/17) ran `go test -count=1 ./...` five times per revision on a single Linux runner with a warm build cache.
+
+Median execution times:
+
+| Scope | Before | After | Reduction |
+| --- | ---: | ---: | ---: |
+| **Full test suite** | **112.0 s** | **8.4 s** | **92.5%** |
+| Request handling | 95.0 s | 4.2 s | 95.6% |
+| Retry scheduling | 32.0 s | 2.1 s | 93.4% |
+| Connection management | 14.0 s | 1.4 s | 90.0% |
+
+Individual package durations overlap because Go runs package tests concurrently.
+```
+
+### User-visible behavior
 
 ```markdown
 Title: [ACME-241] Fix lost profile edits after failed saves
 
-- Ticket: [ACME-241](https://example.com/issues/ACME-241)
-- Artifact: [Failed profile save](https://example.com/artifacts/profile-save-failure)
-- Reference: [Profile save behavior](https://example.com/reference/profile-save)
-
 ### Problem
 
-Users lose their edits when a failed save reloads their previous profile values.
+Customers lose their unsaved edits whenever a failed save causes their profile to reload previously saved values.
 
 ### Changes
 
-This PR preserves unsaved edits and displays an error beside Save so users can retry without reentering their information.
+This fix preserves unsaved edits and displays an error beside **Save**, allowing customers to retry without reentering their information.
+
+### Demo
+
+In this example, a customer changes their display name from **Sam** to **Sam Rivera**, but a network outage interrupts their save request.
+
+Profile form after a failed save:
+
+| Field | Before | After |
+| --- | --- | --- |
+| Display name | Sam | Sam Rivera |
+| Error message | Save failed | Save failed |
+| Recovery | Reenter changes and retry | Retry immediately |
+
+### References
+
+- Ticket: [ACME-241](https://example.com/issues/ACME-241)
+- Recording: [Failed profile save and successful retry](https://example.com/recordings/profile-retry)
 ```
 
 ### Discovery during another investigation
@@ -244,62 +342,103 @@ Title: Fix missing orders in CSV exports over 100 rows
 
 ### Background
 
-While investigating [delayed shipments following a warehouse outage](https://example.com/incidents/482), Support exported a list of affected orders to contact customers. Although the dashboard showed 137 affected orders, the CSV contained only 100.
+While investigating [shipment delays after a warehouse outage](https://example.com/incidents/482), Support exported a list of affected orders to contact customers. Although their dashboard showed 137 affected orders, their CSV contained only 100.
 
-We [reproduced the discrepancy with unrelated order searches](https://example.com/discussions/529) and traced it to how CSV exports handle multiple pages of results.
+Engineering [reproduced this discrepancy with unrelated searches](https://example.com/discussions/529) and traced it to how CSV exports handle paginated results.
 
 ### Problem
 
-CSV exports retrieve only the first page of search results. Because the orders API returns up to 100 records per page, larger exports silently omit matching orders.
+CSV exports retrieve only one page of search results. Because each page contains up to 100 orders, larger exports silently omit additional matches.
 
 ### Changes
 
-This PR updates CSV exports to retrieve all pages of matching orders while preserving the selected filters and sort order.
+This PR updates CSV exports to retrieve every page of matching orders while preserving filters and sort order.
+
+### Validation
+
+Repeating Support’s original search in a [development environment](https://example.com/environments/orders-dev) after applying this fix produced a [CSV export](https://example.com/artifacts/orders-export.csv) containing all 137 matching orders, each appearing exactly once.
+
+Export results:
+
+| Measure | Before | After |
+| --- | ---: | ---: |
+| Matching orders | 137 | 137 |
+| Exported orders | 100 | 137 |
+| Missing orders | 37 | **0** |
 ```
 
-### New Feature With Context
+### API and event contracts
 
-```markdown
-<!-- This example uses fictional behavior and placeholder links. -->
-Title: [TICKET-12345] Publish account update events
+````markdown
+Title: [ACME-318] Publish account updates to downstream services
 
 ### New feature
 
-Account consumers lose their update source when the replication service retires under the linked migration plan.
+Services that rely on account replication will stop receiving customer profile updates when [account replication retires](https://example.com/design/account-replication).
 
 ### Changes
 
-This PR publishes each committed account change with its reason, changed fields, and previous and current snapshots under the event contract introduced by the dependency PR.
+This PR publishes an `account.updated` event after each successful profile update. Subscribers can identify which fields changed, compare previous and current values, and determine why each change occurred.
+
+For example, when a customer changes their preferred language from English to Spanish, subscribers receive an event like this one:
+
+```json
+{
+  "event": "account.updated",
+  "account_id": "12345",
+  "reason": "customer_preference",
+  "changed_fields": ["language"],
+  "previous": {
+    "language": "en"
+  },
+  "current": {
+    "language": "es"
+  }
+}
+```
 
 ### References
 
-- Ticket: [TICKET-12345](https://example.com/issues/TICKET-12345)
-- Design: [Retire account replication](https://example.com/design/account-events)
-- Reference: [Account event payload](https://example.com/reference/account-events)
-- Depends on: [Event infrastructure](https://github.com/example-org/example-repo/pull/123)
-```
+- Ticket: [ACME-318](https://example.com/issues/ACME-318)
+- Contract: [Account update event schema](https://example.com/schemas/account-updated)
+- Depends on: [PR #317: Provision account event infrastructure](https://example.com/pull/317)
+````
 
 ### Coordinating dependent PRs
 
-```markdown
+````markdown
 Title: Add storage for delivery instructions on orders
 
 ### Problem
 
-Customers cannot provide delivery instructions at checkout because the orders database lacks a field to store them.
+Customers cannot provide delivery instructions at checkout because order records lack a field to store them.
 
 ### Changes
 
-This PR adds a nullable `delivery_instructions` column to the `orders` table. Existing orders remain valid without delivery instructions.
+This PR adds a nullable `delivery_instructions` column to `orders`, allowing existing orders to remain valid without delivery instructions.
 
 ### Merge order
 
-Merging this PR automatically starts the production database migration.
+Merging this PR automatically starts a production database migration. Wait for that migration to succeed before merging [PR #42](https://example.com/pull/42), which automatically deploys an updated version of Orders API.
 
-Wait for the [production migration](https://example.com/deployments/orders) to succeed before merging [PR #42](https://example.com/pull/42). Merging PR #42 automatically deploys a version of the Orders API that reads `delivery_instructions`. Order queries will fail if the column does not exist yet.
+Deploying PR #42 too early could cause order queries to fail because they depend on `delivery_instructions`.
+
+After merging this PR, check [migration status](https://example.com/deployments/orders) and follow these steps:
+
+```mermaid
+flowchart TD
+    A{Migration status}
+    A -->|Running| B[Wait]
+    B --> A
+    A -->|Failed| C[Resolve migration failure]
+    C --> D[Retry migration]
+    D --> A
+    A -->|Succeeded| E[Merge PR #42]
+    E --> F[Deploy Orders API automatically]
 ```
+````
 
-### Enabling a feature flag
+### Coordinating multiple feature flags
 
 ```markdown
 Title: Let customers add delivery instructions at checkout
@@ -310,258 +449,137 @@ Customers must contact support after placing an order to provide delivery instru
 
 ### Changes
 
-This PR adds a delivery instructions field to checkout and updates the Orders API to save those instructions with each order.
+This update lets customers add delivery instructions at checkout and makes those instructions available to drivers in their delivery app.
 
 ### Rollout instructions
 
-After this PR merges, monitor the [Orders API deployment dashboard](https://example.com/dashboards/orders-api).
+Older API instances can accept orders without saving delivery instructions. After this PR merges, monitor [Orders API deployment progress](https://example.com/dashboards/orders-api) and wait until every production instance runs this release.
 
-Wait until every production instance runs the new version before enabling [CHECKOUT_DELIVERY_INSTRUCTIONS](https://example.com/flags/checkout-delivery-instructions). Older instances accept orders but silently discard delivery instructions.
+To ensure drivers can read delivery instructions before customers begin submitting them, enable these flags in order:
+
+| Order | Feature flag | Production settings | What it enables |
+| --- | --- | --- | --- |
+| 1 | `ORDER_INSTRUCTIONS_STORAGE` | [Orders API](https://example.com/flags/order-instructions-storage) | Orders API saves and retrieves delivery instructions. |
+| 2 | `DRIVER_DELIVERY_INSTRUCTIONS` | [Driver app](https://example.com/flags/driver-delivery-instructions) | Drivers can view instructions for assigned deliveries. |
+| 3 | `CHECKOUT_DELIVERY_INSTRUCTIONS` | [Checkout](https://example.com/flags/checkout-delivery-instructions) | Customers can enter delivery instructions at checkout. |
 ```
 
-### Provider References
+### Infrastructure changes and provider references
 
-```markdown
-<!-- This scenario and its ticket and design links are fictional. The OpenTofu links are official documentation. -->
-Title: [ACME-420] Show service configuration changes in `tofu plan`
+````markdown
+Title: [ACME-420] Show service configuration changes in `infractl plan`
 
 ### Problem
 
-`tofu plan` cannot show service configuration changes because deployment commands update services outside managed resources.
+Reviewers cannot see proposed service configuration changes in `infractl plan` because deployment scripts apply those settings directly after merge.
 
 ### Changes
 
-This PR adds service resources that read configuration during [OpenTofu planning](https://opentofu.org/docs/cli/commands/plan/) and apply changes under the resource lifecycle. The [deployment design](https://example.com/design/deployment) requires visible restarts and recovery after an interrupted apply.
+This PR manages service configuration through provider resources, allowing reviewers to inspect proposed changes during [infrastructure planning](https://example.com/docs/plan/) before approving a deployment.
+
+For example, increasing memory allocation for an application server from 4 GiB to 8 GiB would produce a plan like this:
+
+```diff
+  resource "example_service" "application" {
+      name      = "application-server"
+-     memory_mb = 4096
++     memory_mb = 8192
+  }
+```
+
+### Impact
+
+Increasing memory allocation requires a service restart under our [deployment policy](https://example.com/design/service-deployment). Reviewers can now identify changes that require a restart and schedule maintenance before deployment.
 
 ### References
 
 - Ticket: [ACME-420](https://example.com/issues/ACME-420)
-- Reference: [OpenTofu resource lifecycle](https://opentofu.org/docs/language/resources/behavior/)
-```
-
-### No Noisy Testing Section
-
-```markdown
-<!-- This example uses fictional behavior and placeholder links. -->
-Title: [ACME-310] Prevent unwanted edits to PR descriptions during review
-
-- Ticket: [ACME-310](https://example.com/issues/ACME-310)
-- Related: [Report of an unwanted description edit](https://example.com/reports/pr-description-edit)
-- Reference: [PR editing workflow](https://example.com/reference/pr-editing)
-
-### Problem
-
-Agents can overwrite an open PR during a review because the workflow combines branch inspection with description edits.
-
-### Changes
-
-This PR separates those actions and requires an explicit request before changing an open PR's description.
-```
-
-Do not add `### Testing` unless material verification actually ran for the behavior of the change.
-
-### Small Untracked Follow-Up
-
-```markdown
-<!-- This example uses fictional behavior and placeholder links. -->
-Title: Clear stale retry warning after recovery
-
-- Related: [Retry behavior introduced by PR 123](https://github.com/example-org/example-repo/pull/123)
-- Source: [Retry design discussion](https://example.com/discussions/retry-behavior)
-
-### Problem
-
-Users still see a failure warning after a successful retry.
-
-### Changes
-
-This PR replaces the warning with a save confirmation when a retry succeeds.
-```
-
-Omit ticket placeholders from both the title and body when a follow-up lacks a ticket.
-
-### Linked Text
-
-Prefer:
-
-```markdown
-- Depends on: https://github.com/agency/repository/pull/13566
-- Ticket: [AGENCY-11414](https://agency.ticket.net/browse/AGENCY-11414)
-- Design: [Account replication retirement](https://example.com/design/account-events)
-- Source: [Account migration decision](https://example.com/discussions/account-migration)
-- Reference: [Account event contract](https://example.com/reference/account-events)
-```
-
-Avoid:
-
-```markdown
-- Ticket: [`AGENCY-11414`](https://agency.ticket.net/browse/AGENCY-11414)
-```
-
-### User-Visible Behavior Comparison
-
-```markdown
-<!-- This example uses fictional behavior and placeholder links. -->
-Title: Preserve catalog sort after clearing filters
-
-- Related: [Catalog filter behavior](https://example.com/issues/catalog-sort-reset)
-
-### Problem
-
-Shoppers lose their preferred sort order when they select `Clear filters`.
-
-### Changes
-
-This PR preserves the selected sort order when shoppers clear filters.
-
-| Before | After |
-| --- | --- |
-| Clearing a size filter resets price sorting to relevance. | All sizes appear in order from lowest to highest price. |
-```
-
-This table explains the user consequence. It does not list the changed screens, handlers, or state fields.
-
-### System Contract Comparison
-
-```markdown
-<!-- This example uses fictional behavior and placeholder links. -->
-Title: [ACME-218] Let warehouse displays receive stock updates between polls
-
-- Ticket: [ACME-218](https://example.com/issues/ACME-218)
-- Design: [Inventory event contract](https://example.com/design/inventory-events)
-
-### New feature
-
-Warehouse displays cannot show stock changes between polls because they only receive full inventory snapshots.
-
-### Changes
-
-This PR lets warehouse displays subscribe to individual inventory changes as soon as each update commits.
-
-| Before | After |
-| --- | --- |
-| Each poll replaces all stock counts from a snapshot. | Each `inventory.changed` event provides an item, location, quantity change, and resulting quantity. |
-```
-
-This table defines the boundary reviewers must validate. It does not repeat publisher class names or serialization changes from the diff.
-
-### Search timings
-
-```markdown
-Title: Avoid repeated category lookups during product searches
-
-### Problem
-
-Product and category searches repeatedly query a database for category information that rarely changes.
-
-### Changes
-
-This PR adds a shared cache for product and category searches. Once either search retrieves category information, subsequent requests can reuse those results until the cache expires.
-
-In staging, we timed identical searches against the same catalog before and after enabling caching.
-
-| Measurement | Before | After |
-| --- | ---: | ---: |
-| Product search | 410 ms | 150 ms |
-| Category search | 645 ms | 240 ms |
-| Search page load | 1,055 ms | 390 ms |
-```
-
-### Restoring hourly checks
-
-```markdown
-Title: Fix delayed restock notifications
-
-### Problem
-
-Customers can wait nearly an hour for a restock notification because inventory checks run hourly. Popular products can sell out again before customers receive an alert.
-
-### Changes
-
-This PR replaces hourly inventory checks with automatic restock notifications that exclude customers who have already purchased the product.
-
-To restore hourly inventory checks, operators can set `RESTOCK_NOTIFICATION_MODE` to `hourly`.
-```
-
-### Order of operations
-
-````markdown
-Title: Fix timeouts when uploading large photos
-
-### Problem
-
-Large photo uploads can time out while users wait for thumbnail generation to finish.
-
-### Changes
-
-This PR confirms each upload as soon as the server saves the original photo. After confirmation, a background worker generates a thumbnail before publishing the photo in its gallery.
-
-```mermaid
-flowchart LR
-    A[Save original photo] --> B[Confirm upload]
-    B --> C[Generate thumbnail]
-    C --> D[Publish photo in gallery]
-```
+- Provider documentation: [Resource lifecycle](https://example.com/docs/resource-lifecycle/)
 ````
-
-### Delivery tradeoff
-
-```markdown
-Title: Prevent duplicate order confirmations after connection failures
-
-### Problem
-
-Customers sometimes receive duplicate order confirmations when a connection drops after an email server accepts a message but before it acknowledges delivery.
-
-### Changes
-
-This PR records each delivery attempt before sending an email and skips automatic retries after a lost connection to avoid duplicates.
-
-Customers may miss a confirmation if a connection fails before delivery. Support staff can resend one from the order page.
-```
 
 ### Conditional behavior
 
 ```markdown
-Title: Let customers backorder products at participating stores
-
-### New feature
-
-Customers cannot buy out-of-stock products online even when a store accepts backorders.
-
-### Changes
-
-This PR adds online backorders for participating stores.
-
-- At stores that accept backorders, checkout shows an estimated shipping date and lets customers purchase out-of-stock products.
-- At other stores, checkout still requires customers to remove unavailable products before completing their purchase.
-```
-
-### Visual Comparison
-
-```markdown
-<!-- This example uses fictional behavior and placeholder links. -->
-Title: Explain why upload is disabled
-
-- Related: [Upload usability report](https://example.com/reports/upload-disabled)
+Title: [ACME-310] Prevent unintended changes to PR descriptions during review
 
 ### Problem
 
-People cannot tell why `Upload` stays disabled before they select a file.
+Asking an agent to review a pull request can cause it to overwrite an existing description because review and editing share a single workflow.
 
 ### Changes
 
-This PR adds a hint beside `Upload` explaining that users must select a file first.
+This PR separates review from publication and requires explicit authorization before an agent edits a pull request on GitHub.
 
-### Demo
+Agent behavior varies by request:
 
-| Before | After |
-| --- | --- |
-| ![Before Acme upload dialog](https://example.com/acme-upload-before.png) | ![After Acme upload dialog](https://example.com/acme-upload-after.png) |
-| Users see a disabled button without instructions. | A hint reads “Select a file to enable Upload.” |
+| Request | Before | After |
+| --- | --- | --- |
+| “Review this PR.” | May rewrite an existing description during review. | Reports findings in chat. |
+| “How would you improve this description?” | May publish suggested improvements directly. | Suggests improvements in chat. |
+| “Draft a new description.” | May replace an existing description on GitHub. | Presents a complete draft for approval. |
+| “Update this PR’s rollout instructions.” | May rewrite unrelated sections. | Edits only rollout instructions. |
+| “Make it better.” | May assume permission to publish. | Asks whether to suggest changes or publish edits. |
+
+### References
+
+- Ticket: [ACME-310](https://example.com/issues/ACME-310)
+- Related: [Report of an unintended PR edit](https://example.com/reports/pr-description-edit)
 ```
 
-This table tells the reviewer what changed visually and what outcome to inspect. It does not narrate spacing, color, or component edits already visible in the diff.
+### Small follow-up without a ticket
+
+```markdown
+Title: Clear stale save warnings after a successful retry
+
+### Problem
+
+Customers still see **Save failed** after successfully retrying a profile update, leaving them unsure whether their changes took effect.
+
+### Changes
+
+When a retry succeeds, a confirmation replaces any previous failure warning.
+
+### Validation
+
+QA simulated a network interruption in [staging](https://example.com/environments/staging), then retried saving after restoring connectivity.
+
+Status messages during recovery:
+
+| Action | Before | After |
+| --- | --- | --- |
+| Initial save fails | 🔴 Save failed | 🔴 Save failed |
+| Retry succeeds | 🔴 Save failed | 🟢 Changes saved |
+
+### References
+
+- Related: [PR #123: Preserve unsaved profile edits](https://example.com/pull/123)
+- Recording: [Profile recovery after a network interruption](https://example.com/recordings/profile-recovery)
+```
+
+### Linking supporting references
+
+```markdown
+Title: [ACME-319] Keep email preferences in sync after account replication ends
+
+### Problem
+
+Applications that send email rely on account replication to detect changes to customer preferences. Once replication ends, customers could continue receiving emails after opting out.
+
+### Changes
+
+This change lets applications subscribe to `account.updated` events and apply changes to email preferences as soon as customers save them.
+
+### References
+
+Reviewers can verify requirements, design decisions, and implementation dependencies against these sources:
+
+| Reference | Relevance |
+| --- | --- |
+| [ACME-319](https://example.com/issues/ACME-319) | Defines acceptance criteria for email preference updates. |
+| [Account replication retirement](https://example.com/design/account-replication) | Explains why applications must migrate to account events. |
+| [Account update event schema](https://example.com/schemas/account-updated) | Specifies which fields identify changes to email preferences. |
+| [PR #318](https://example.com/pull/318) | Introduces `account.updated` events that downstream applications consume. |
+```
 
 ## Step 6: Show The PR In Chat
 
