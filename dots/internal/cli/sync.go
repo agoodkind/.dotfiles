@@ -108,3 +108,20 @@ func newUninstallCmd() *cobra.Command {
 
 	return cmd
 }
+
+func newRecoveryCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:    "recover-checkout",
+		Hidden: true,
+		Args:   cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := syncer.RecoverCheckout(cmd.Context()); err != nil {
+				slog.ErrorContext(cmd.Context(), "checkout recovery failed", "err", err)
+
+				return fmt.Errorf("recover checkout: %w", err)
+			}
+
+			return nil
+		},
+	}
+}

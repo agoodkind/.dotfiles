@@ -52,8 +52,13 @@ Dispatch waits for all workers and reports their failures together.
 
 ## Updater
 
-1. Acquire the sync lock before checking for repository changes. If another sync owns the lock, skip this dispatch and leave the weekly deadline unchanged.
-2. Check for new commits and fast-forward the checkout when possible. Preserve local changes.
+If the current source fails to build, the launcher can use a previously
+built version of `dots` that supports checkout recovery. It acquires the sync
+lock, checks that the updater is enabled, and attempts one fast-forward.
+Only a successful rebuild starts the requested workers.
+
+1. Acquire the sync lock before checking for repository changes. If another sync owns the lock, skip the update and leave the weekly deadline unchanged.
+2. Fast-forward the checkout without stashing local files. Git stops the update if an incoming file would overwrite local work.
 3. Run extensive sync when maintenance is due, even if the repository also changed. Otherwise run quick sync when the checkout differs from the last successfully applied commit, when sync has not recorded a commit yet, or when Zinit is missing.
 4. For an unapplied revision, run the checkout's bootstrap under the existing sync lock. The new process reads the updated catalog and skips a second Git fetch.
 5. Record the revision only after sync succeeds and Git still reports the same commit. Only a successful online extensive sync updates the weekly deadline.
@@ -153,6 +158,13 @@ builtins over `gdate`/`gstat` for cross-platform safety.
 - macOS ships BSD `stat`/`date`; Linux ships GNU. The codebase avoids
 platform-specific flags by using `awk strftime` for date formatting and
 portable find/test expressions.
+
+## Command entry points
+
+Keep the executable entry point thin. Define commands, flags, and argument
+checks with Cobra in the CLI package. Pass typed options to the packages
+that perform the work. Validate arguments before creating files or starting
+background work.
 
 ## Common Commands
 

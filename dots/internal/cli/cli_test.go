@@ -33,6 +33,7 @@ func TestInvalidCommandsStopBeforeAnyWork(t *testing.T) {
 		{"git-hook"},
 		{"git-hook", "post-commit"},
 		{"git-hook", "reference-transaction"},
+		{"recover-checkout", "typo"},
 	} {
 		if code := cli.Run(args); code != 2 {
 			t.Fatalf("dots %v returned %d, want usage error", args, code)

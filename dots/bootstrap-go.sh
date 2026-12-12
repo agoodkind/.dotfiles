@@ -570,6 +570,32 @@ bootstrap_go() {
     GO_BINARY="$GO_LOCAL_BIN/go"
 }
 
+# Only the rebuilt binary may run workers. The cached binary can fetch a fix.
+recover_dots_dispatch() {
+    local recovery_status
+    echo "dots: build failed. Checking for a corrected checkout with the cached binary." >&2
+    if "$DOTS_BINARY" recover-checkout; then
+        # A correction can also change the required Go version and build steps.
+        source "$DOTDOTFILES/dots/bootstrap-go.sh"
+        if ! bootstrap_go; then
+            return 1
+        fi
+        if ! ensure_dots_binary; then
+            echo "dots: the updated checkout still fails to build. Fix the build and retry." >&2
+            return 1
+        fi
+        "$DOTS_BINARY" dispatch "$@"
+        return $?
+    else
+        recovery_status=$?
+    fi
+    if [ "$recovery_status" -eq 75 ]; then
+        echo "dots: another sync is running. Skipping checkout recovery." >&2
+        return 0
+    fi
+    return "$recovery_status"
+}
+
 run_dots_go_command() {
     local command="$1"
     shift
@@ -582,15 +608,25 @@ run_dots_go_command() {
         return $?
     fi
 
+    local build_status
     if ensure_dots_binary; then
         "$DOTS_BINARY" "$command" "$@"
         return $?
+    else
+        build_status=$?
     fi
 
     # The sync child needs the lock on fd 3. Go run closes that descriptor.
     if [ -n "${DOTS_SYNC_REVISION:-}" ]; then
         echo "dots: could not build the updated sync command. Fix the build and retry sync." >&2
         return 1
+    fi
+
+    if [[ "$command" == dispatch && -x "$DOTS_BINARY" && "$build_status" -ne 75 ]]; then
+        if [[ $# -eq 0 || ($# -eq 1 && "$1" == updater) ]]; then
+            recover_dots_dispatch "$@"
+            return $?
+        fi
     fi
 
     if [ "$GO_BINARY" = "go" ] && ! check_command "$GO_BINARY"; then
