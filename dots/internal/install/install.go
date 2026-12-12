@@ -37,26 +37,23 @@ type pendingGitConfig struct {
 	signingKeyResolved      bool
 }
 
-type installFlag string
-
 const (
-	homeEnvKey                       = "HOME"
-	flagHelp             installFlag = "--help"
-	flagHelpShort        installFlag = "-h"
-	flagUseDefaults      installFlag = "--use-defaults"
-	flagUseDefaultsShort installFlag = "-d"
-	flagExtensive        installFlag = "--extensive"
-	flagQuick            installFlag = "--quick"
-	flagSkipGit          installFlag = "--skip-git"
-	flagSkipNetwork      installFlag = "--skip-network"
-	flagStrict           installFlag = "--strict"
-	dotfilesRepository   string      = "https://github.com/agoodkind/.dotfiles.git"
-	promptMarkerStyle    string      = "\x1b[1;36m›\x1b[0m "
-	bulletMarkerStyle    string      = "\x1b[1;36m•\x1b[0m "
+	homeEnvKey                = "HOME"
+	dotfilesRepository string = "https://github.com/agoodkind/.dotfiles.git"
+	promptMarkerStyle  string = "\x1b[1;36m›\x1b[0m "
+	bulletMarkerStyle  string = "\x1b[1;36m•\x1b[0m "
 )
 
-// Run executes the dotfiles install workflow with the given arguments.
-func Run(ctx context.Context, args ...string) error {
+// Run installs dotfiles with the selected sync options.
+//
+// Installation configures Git and the login shell around the sync.
+//
+// Example:
+//
+//	if err := install.Run(ctx, options); err != nil {
+//		return err
+//	}
+func Run(ctx context.Context, options sync.Options) error {
 	logPath := filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", "install.log")
 	logger, err := telemetry.NewLogger(logPath)
 	if err != nil {
@@ -75,20 +72,11 @@ func Run(ctx context.Context, args ...string) error {
 	done := logger.SectionContext(ctx, "Install")
 	defer done()
 
-	return runInstall(ctx, args)
+	return runInstall(ctx, options)
 }
 
-func runInstall(ctx context.Context, args []string) error {
-	useDefaults, syncOpts, showHelp, err := parseInstallArgs(args)
-	if err != nil {
-		return err
-	}
-
-	if showHelp {
-		printInstallUsage(ctx)
-		return nil
-	}
-
+func runInstall(ctx context.Context, syncOpts sync.Options) error {
+	useDefaults := syncOpts.UseDefaults
 	lockFile, releaseStatus, alreadyRunning, err := acquireInstallLock(ctx)
 	if err != nil {
 		return err
@@ -192,61 +180,6 @@ func runDeferredAgentSync(
 	}
 
 	return nil
-}
-
-func printInstallUsage(ctx context.Context) {
-	logInfo(
-		ctx,
-		"Usage: dots install [--use-defaults] [--quick | --extensive] [--skip-git] [--skip-network] [--strict]",
-	)
-}
-
-func parseInstallArgs(args []string) (bool, sync.Options, bool, error) {
-	var quick, extensive bool
-	useDefaults := false
-	syncOpts := sync.Options{
-		Mode:           sync.Standard,
-		SkipGit:        false,
-		SkipNetwork:    false,
-		SkipCorpusSync: false,
-		SkipCursorSync: false,
-		DryRun:         false,
-		UseDefaults:    false,
-		StrictMode:     false,
-	}
-
-	for _, arg := range args {
-		switch installFlag(arg) {
-		case flagHelp, flagHelpShort:
-			return false, syncOpts, true, nil
-		case flagUseDefaults, flagUseDefaultsShort:
-			useDefaults = true
-			syncOpts.UseDefaults = true
-		case flagExtensive:
-			extensive = true
-		case flagQuick:
-			quick = true
-		case flagSkipGit:
-			syncOpts.SkipGit = true
-		case flagSkipNetwork:
-			syncOpts.SkipNetwork = true
-		case flagStrict:
-			syncOpts.StrictMode = true
-		default:
-			return false, syncOpts, false, fmt.Errorf("unsupported install flag: %s", arg)
-		}
-	}
-
-	mode, err := sync.SelectMode(quick, extensive)
-	if err != nil {
-		slog.Warn("invalid sync mode", "err", err)
-
-		return false, syncOpts, false, fmt.Errorf("invalid sync mode: %w", err)
-	}
-
-	syncOpts.Mode = mode
-
-	return useDefaults, syncOpts, false, nil
 }
 
 func createSocketDir() error {

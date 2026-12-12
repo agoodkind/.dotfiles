@@ -26,17 +26,18 @@ import (
 
 var uninstallLogger *telemetry.Logger
 
-type uninstallFlag string
+const homeEnvKey = "HOME"
 
-const (
-	homeEnvKey                      = "HOME"
-	flagPurgePackages uninstallFlag = "--purge-packages"
-	flagHelp          uninstallFlag = "--help"
-	flagHelpShort     uninstallFlag = "-h"
-)
-
-// Run executes the dotfiles uninstall workflow with the given arguments.
-func Run(ctx context.Context, args ...string) error {
+// Run asks for confirmation before removing dotfiles.
+//
+// The purgePackages option also removes installed packages.
+//
+// Example:
+//
+//	if err := uninstall.Run(ctx, false); err != nil {
+//		return err
+//	}
+func Run(ctx context.Context, purgePackages bool) error {
 	logPath := filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", "uninstall.log")
 	logger, err := telemetry.NewLogger(logPath)
 	if err != nil {
@@ -53,20 +54,6 @@ func Run(ctx context.Context, args ...string) error {
 	done := logger.SectionContext(ctx, "Uninstall")
 	defer done()
 
-	purgePackages := false
-
-	for _, arg := range args {
-		switch uninstallFlag(arg) {
-		case flagPurgePackages:
-			purgePackages = true
-		case flagHelp, flagHelpShort:
-			printUninstallUsage(ctx)
-			return nil
-		default:
-			return fmt.Errorf("unsupported uninstall flag: %s", arg)
-		}
-	}
-
 	if err := runUninstall(ctx, purgePackages); err != nil {
 		slog.WarnContext(ctx, "Uninstall flow failed", "err", err)
 		uninstallLogger.WarnContextWithErr(ctx, "Uninstall flow failed", err)
@@ -75,10 +62,6 @@ func Run(ctx context.Context, args ...string) error {
 	}
 
 	return nil
-}
-
-func printUninstallUsage(ctx context.Context) {
-	logInfo(ctx, "Usage: dots uninstall [--purge-packages]")
 }
 
 type packageLists struct {

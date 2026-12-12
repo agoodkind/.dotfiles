@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
+
+	syncer "goodkind.io/.dotfiles/internal/sync"
 )
 
 func TestManualSyncReportsTemporaryFailureWhenBusy(t *testing.T) {
@@ -31,9 +34,30 @@ func TestManualSyncReportsTemporaryFailureWhenBusy(t *testing.T) {
 	}
 }
 
-func TestSyncRejectsConflictingModes(t *testing.T) {
-	t.Setenv("DOTFILES_LOG", filepath.Join(t.TempDir(), "sync.log"))
-	if status := Run([]string{"sync", "--quick", "--extensive", "--dry-run"}); status != exitUsage {
-		t.Fatalf("conflicting modes returned %d, want usage error", status)
+func TestInstallFlagsSelectSyncOptions(t *testing.T) {
+	var got syncer.Options
+	cmd, _ := newApplyCmd(
+		"install",
+		"",
+		func(_ context.Context, options syncer.Options) error {
+			got = options
+
+			return nil
+		},
+	)
+	cmd.SetArgs([]string{"-d", "--extensive", "--skip-git", "--skip-network", "--strict"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+
+	want := syncer.Options{
+		Mode:        syncer.Extensive,
+		UseDefaults: true,
+		SkipGit:     true,
+		SkipNetwork: true,
+		StrictMode:  true,
+	}
+	if got != want {
+		t.Fatalf("install options = %+v, want %+v", got, want)
 	}
 }

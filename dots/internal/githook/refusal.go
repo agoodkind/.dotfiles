@@ -1,14 +1,6 @@
 package githook
 
-import (
-	"errors"
-	"strings"
-)
-
-// ErrUsage is returned when git-hook is invoked with no hook name or an unknown one.
-var ErrUsage = errors.New(
-	"usage: dots git-hook {reference-transaction|pre-commit|pre-rebase} [args]",
-)
+import "strings"
 
 const (
 	msgLeaveDefault   = "error: agent harness cannot leave the default branch on the primary checkout."

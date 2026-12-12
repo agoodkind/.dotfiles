@@ -5,8 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -70,55 +70,17 @@ type zprofEntry struct {
 
 var zprofLinePattern = regexp.MustCompile(`^\s+[0-9]+\)`)
 
-type perfSubcmd string
-
-const (
-	subcmdLog              perfSubcmd = "log"
-	subcmdHistory          perfSubcmd = "history"
-	subcmdArmZprof         perfSubcmd = "arm-zprof"
-	subcmdRebuildPathCache perfSubcmd = "rebuild-path-cache"
-	subcmdHelp             perfSubcmd = "help"
-	subcmdHelpShort        perfSubcmd = "-h"
-	subcmdHelpLong         perfSubcmd = "--help"
-)
-
-// Run is the entry point for the perf subcommand, dispatching to the appropriate handler.
-func Run(args []string) error {
-	if len(args) == 0 {
-		return runSummary(args)
-	}
-
-	switch perfSubcmd(args[0]) {
-	case subcmdLog:
-		return runLog(args[1:])
-	case subcmdHistory:
-		return runHistory(args[1:])
-	case subcmdArmZprof:
-		return runArmZprof(args[1:])
-	case subcmdRebuildPathCache:
-		return runRebuildPathCache(args[1:])
-	case subcmdHelp, subcmdHelpShort, subcmdHelpLong:
-		printUsage()
-		return nil
-	default:
-		if strings.HasPrefix(args[0], "-") {
-			return runSummary(args)
-		}
-
-		return fmt.Errorf("unknown perf command: %s", args[0])
-	}
-}
-
-func runSummary(args []string) error {
-	fs := flag.NewFlagSet("perf", flag.ContinueOnError)
-	fs.SetOutput(ioDiscard{})
-	useGlobal := fs.Bool("global", false, "use the newest log across all ttys")
-	if err := fs.Parse(args); err != nil {
-		slog.Error("parse perf flags", "err", err)
-		return fmt.Errorf("parse perf flags: %w", err)
-	}
-
-	record, err := selectRecord(*useGlobal)
+// Summary prints Zsh startup times and a breakdown by function.
+//
+// Set global to select the latest startup across all terminals.
+//
+// Example:
+//
+//	if err := perf.Summary(os.Stdout, true); err != nil {
+//		return err
+//	}
+func Summary(dst io.Writer, global bool) error {
+	record, err := selectRecord(global)
 	if err != nil {
 		slog.Error("select startup record", "err", err)
 		return err
@@ -191,22 +153,23 @@ func runSummary(args []string) error {
 		deferredTime,
 	)
 
-	fmt.Fprint(os.Stdout, out.String())
+	fmt.Fprint(dst, out.String())
 
 	return nil
 }
 
-func runLog(args []string) error {
+// Log prints one Zsh startup record as JSON.
+//
+// Set global to select the latest startup across all terminals.
+//
+// Example:
+//
+//	if err := perf.Log(os.Stdout, true); err != nil {
+//		return err
+//	}
+func Log(dst io.Writer, global bool) error {
 	slog.Info("perf: log")
-	fs := flag.NewFlagSet("perf log", flag.ContinueOnError)
-	fs.SetOutput(ioDiscard{})
-	useGlobal := fs.Bool("global", false, "use the newest log across all ttys")
-	if err := fs.Parse(args); err != nil {
-		slog.Error("parse perf log flags", "err", err)
-		return fmt.Errorf("parse perf log flags: %w", err)
-	}
-
-	record, err := selectRecord(*useGlobal)
+	record, err := selectRecord(global)
 	if err != nil {
 		slog.Error("select startup record", "err", err)
 		return err
@@ -224,27 +187,33 @@ func runLog(args []string) error {
 		return fmt.Errorf("format startup log: %w", err)
 	}
 
-	fmt.Fprintln(os.Stdout, string(pretty))
+	fmt.Fprintln(dst, string(pretty))
 
 	return nil
 }
 
-func runHistory(args []string) error {
-	slog.Info("perf: history")
-	fs := flag.NewFlagSet("perf history", flag.ContinueOnError)
-	fs.SetOutput(ioDiscard{})
-	slowOnly := fs.Bool("slow", false, "show only slow startups")
-	showAll := fs.Bool("all", false, "show all startup logs")
-	jsonOut := fs.Bool("json", false, "print logs as json")
-	last := fs.Int("last", 50, "number of logs to show")
-	if err := fs.Parse(args); err != nil {
-		slog.Error("parse perf history flags", "err", err)
-		return fmt.Errorf("parse perf history flags: %w", err)
-	}
+// HistoryOptions selects the startup records and the output format.
+type HistoryOptions struct {
+	Slow bool
+	All  bool
+	JSON bool
+	Last int
+}
 
+// History prints recent Zsh startup logs as a table or JSON.
+//
+// History limits the number of logs before filtering for slow startups.
+//
+// Example:
+//
+//	if err := perf.History(os.Stdout, perf.HistoryOptions{Last: 10}); err != nil {
+//		return err
+//	}
+func History(dst io.Writer, options HistoryOptions) error {
+	slog.Info("perf: history")
 	decodeLimit := 0
-	if !*showAll && *last > 0 {
-		decodeLimit = *last
+	if !options.All && options.Last > 0 {
+		decodeLimit = options.Last
 	}
 
 	records, total, err := loadRecords(decodeLimit)
@@ -253,7 +222,7 @@ func runHistory(args []string) error {
 		return err
 	}
 
-	if *slowOnly {
+	if options.Slow {
 		filtered := make([]startupRecord, 0, len(records))
 		for _, record := range records {
 			if record.Log.MS.PreZshrc > 100 || record.Log.MS.TimePrompt > 300 {
@@ -264,7 +233,7 @@ func runHistory(args []string) error {
 		records = filtered
 	}
 
-	if *jsonOut {
+	if options.JSON {
 		items := make([]json.RawMessage, 0, len(records))
 		for _, record := range records {
 			items = append(items, json.RawMessage(record.Raw))
@@ -276,13 +245,19 @@ func runHistory(args []string) error {
 			return fmt.Errorf("encode history json: %w", err)
 		}
 
-		fmt.Fprintln(os.Stdout, string(pretty))
+		fmt.Fprintln(dst, string(pretty))
 
 		return nil
 	}
 
+	printHistoryTable(dst, records, total)
+
+	return nil
+}
+
+func printHistoryTable(dst io.Writer, records []startupRecord, total int) {
 	fmt.Fprintf(
-		os.Stdout,
+		dst,
 		"%-18s %-10s %8s %8s %8s %8s %6s %6s  %s %s\n",
 		"timestamp",
 		"tty",
@@ -296,7 +271,7 @@ func runHistory(args []string) error {
 		"flags",
 	)
 	fmt.Fprintf(
-		os.Stdout,
+		dst,
 		"%-18s %-10s %8s %8s %8s %8s %6s %6s\n",
 		"---------",
 		"---",
@@ -337,7 +312,7 @@ func runHistory(args []string) error {
 		}
 
 		fmt.Fprintf(
-			os.Stdout,
+			dst,
 			"%-18s %-10s %8.0f %8.0f %8.0f %8.0f %6.0f %6.0f  %s %s\n",
 			ts,
 			record.Log.TTY,
@@ -353,27 +328,25 @@ func runHistory(args []string) error {
 	}
 
 	fmt.Fprintf(
-		os.Stdout,
+		dst,
 		"\n%d logs shown (of %d total).  --slow  --all  --last=N  --json\n",
 		len(records),
 		total,
 	)
-	fmt.Fprintln(os.Stdout, "by: P=path_helper cached  L=locale bypassed")
-
-	return nil
+	fmt.Fprintln(dst, "by: P=path_helper cached  L=locale bypassed")
 }
 
-func runArmZprof(args []string) error {
+// ArmZprof requests function profiling on the next Zsh startup.
+//
+// Zsh reads the marker once and includes the profile in the startup log.
+//
+// Example:
+//
+//	if err := perf.ArmZprof(os.Stdout); err != nil {
+//		return err
+//	}
+func ArmZprof(dst io.Writer) error {
 	slog.Info("perf: arm-zprof")
-	if len(args) > 0 {
-		for _, arg := range args {
-			if arg == "-h" || arg == "--help" {
-				fmt.Fprintln(os.Stdout, "Usage: dots perf arm-zprof")
-				return nil
-			}
-		}
-	}
-
 	home, err := os.UserHomeDir()
 	if err != nil {
 		slog.Error("resolve home directory", "err", err)
@@ -387,31 +360,31 @@ func runArmZprof(args []string) error {
 	}
 
 	fmt.Fprintln(
-		os.Stdout,
+		dst,
 		"zprof armed — open a new shell, then run zsh_perf to see function-level detail.",
 	)
 
 	return nil
 }
 
-func runRebuildPathCache(args []string) error {
+// RebuildPathCache saves the macOS path_helper output for Zsh.
+//
+// The command also prints the cache path and contents.
+//
+// Example:
+//
+//	if err := perf.RebuildPathCache(ctx, os.Stdout); err != nil {
+//		return err
+//	}
+func RebuildPathCache(ctx context.Context, dst io.Writer) error {
 	slog.Info("perf: rebuild-path-cache")
-	if len(args) > 0 {
-		for _, arg := range args {
-			if arg == "-h" || arg == "--help" {
-				fmt.Fprintln(os.Stdout, "Usage: dots perf rebuild-path-cache")
-				return nil
-			}
-		}
-	}
-
 	pathHelper := "/usr/libexec/path_helper"
 	if _, err := os.Stat(pathHelper); err != nil {
 		slog.Error("stat path_helper", "err", err)
 		return fmt.Errorf("path_helper not found at %s", pathHelper)
 	}
 
-	output, err := exec.CommandContext(context.Background(), pathHelper, "-s").CombinedOutput()
+	output, err := exec.CommandContext(ctx, pathHelper, "-s").CombinedOutput()
 	if err != nil {
 		slog.Error("run path_helper", "err", err)
 		return fmt.Errorf("run path_helper: %w", err)
@@ -435,19 +408,10 @@ func runRebuildPathCache(args []string) error {
 		return fmt.Errorf("write path cache: %w", err)
 	}
 
-	fmt.Fprintf(os.Stdout, "path cache rebuilt: %s\n", cacheFile)
-	fmt.Fprintf(os.Stdout, "contents: %s\n", strings.TrimSpace(string(output)))
+	fmt.Fprintf(dst, "path cache rebuilt: %s\n", cacheFile)
+	fmt.Fprintf(dst, "contents: %s\n", strings.TrimSpace(string(output)))
 
 	return nil
-}
-
-func printUsage() {
-	fmt.Fprintln(os.Stdout, "Usage:")
-	fmt.Fprintln(os.Stdout, "  dots perf")
-	fmt.Fprintln(os.Stdout, "  dots perf log [--global]")
-	fmt.Fprintln(os.Stdout, "  dots perf history [--slow] [--all] [--last=N] [--json]")
-	fmt.Fprintln(os.Stdout, "  dots perf arm-zprof")
-	fmt.Fprintln(os.Stdout, "  dots perf rebuild-path-cache")
 }
 
 func selectRecord(useGlobal bool) (startupRecord, error) {
@@ -728,10 +692,4 @@ func findTreeMS(entries []treeEntry, labels ...string) float64 {
 	}
 
 	return 0
-}
-
-type ioDiscard struct{}
-
-func (ioDiscard) Write(p []byte) (int, error) {
-	return len(p), nil
 }

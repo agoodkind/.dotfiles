@@ -1,7 +1,6 @@
 package githook
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -266,25 +265,15 @@ func TestClaudeCommitOnUnprotectedDefaultBranchIsAllowed(t *testing.T) {
 	}
 }
 
-func TestRunReferenceTransactionIgnoresNonPreparingState(t *testing.T) {
+func TestReferenceTransactionIgnoresNonPreparingState(t *testing.T) {
 	t.Setenv("CLAUDECODE", "1")
-	var stderr bytes.Buffer
-	err := Run(
+	err := ReferenceTransaction(
 		context.Background(),
-		[]string{"reference-transaction", "committed"},
+		"committed",
 		strings.NewReader("0000000000000000000000000000000000000000 ref:refs/heads/feature HEAD\n"),
-		&stderr,
 	)
 	if err != nil {
-		t.Fatalf("Run(committed) returned error: %v", err)
-	}
-}
-
-func TestRunUnknownHookReturnsUsage(t *testing.T) {
-	var stderr bytes.Buffer
-	err := Run(context.Background(), []string{"post-commit"}, nil, &stderr)
-	if !errors.Is(err, ErrUsage) {
-		t.Fatalf("Run(post-commit) error = %v, want ErrUsage", err)
+		t.Fatalf("ReferenceTransaction(committed) returned error: %v", err)
 	}
 }
 

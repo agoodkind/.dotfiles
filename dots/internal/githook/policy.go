@@ -13,7 +13,16 @@ const (
 
 var errUnknownCheckout = errors.New("cannot identify the worktree for the proposed HEAD change")
 
-func applyReferenceTransaction(ctx context.Context, state string, stdin io.Reader) error {
+// ReferenceTransaction checks Git reference updates before Git commits them.
+//
+// Git supplies the transaction state and writes each update to stdin.
+//
+// Example:
+//
+//	if err := githook.ReferenceTransaction(ctx, state, stdin); err != nil {
+//		return err
+//	}
+func ReferenceTransaction(ctx context.Context, state string, stdin io.Reader) error {
 	if state != preparingState && state != preparedState {
 		return nil
 	}
@@ -94,7 +103,16 @@ func applySymbolicHead(ctx context.Context, layout repoLayout, target string) er
 	return nil
 }
 
-func applyPrimaryWrite(ctx context.Context) error {
+// PreRebase checks whether an agent may rebase this checkout.
+//
+// Git stops the rebase when the check returns an error.
+//
+// Example:
+//
+//	if err := githook.PreRebase(ctx); err != nil {
+//		return err
+//	}
+func PreRebase(ctx context.Context) error {
 	if !harnessActive() {
 		return nil
 	}

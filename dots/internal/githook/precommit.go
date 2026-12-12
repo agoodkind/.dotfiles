@@ -15,7 +15,16 @@ import (
 
 var errUnknownCommitWorktree = errors.New("cannot identify the worktree for the commit")
 
-func runPreCommit(ctx context.Context, args []string, stdin io.Reader, stderr io.Writer) error {
+// PreCommit runs commit checks and the repository hook.
+//
+// The chained hook receives Git's arguments and input.
+//
+// Example:
+//
+//	if err := githook.PreCommit(ctx, args, stdin, stderr); err != nil {
+//		return err
+//	}
+func PreCommit(ctx context.Context, args []string, stdin io.Reader, stderr io.Writer) error {
 	if slices.Equal(args, []string{"--check-installation"}) {
 		return nil
 	}
