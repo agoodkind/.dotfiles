@@ -474,7 +474,7 @@ func (installer *Installer) ensureMacPatchIfNeeded(
 
 	zprofile, err := installer.deps.Files.ReadFile(zprofilePath)
 	if err != nil {
-		if !os.IsNotExist(err) {
+		if !errors.Is(err, os.ErrNotExist) {
 			if logger != nil {
 				logger.WarnContextWithErr(ctx, "read zprofile", err)
 			}
@@ -487,7 +487,7 @@ func (installer *Installer) ensureMacPatchIfNeeded(
 
 	zshrc, err := installer.deps.Files.ReadFile(zshrcPath)
 	if err != nil {
-		if !os.IsNotExist(err) {
+		if !errors.Is(err, os.ErrNotExist) {
 			if logger != nil {
 				logger.WarnContextWithErr(ctx, "read zshrc", err)
 			}
@@ -931,7 +931,10 @@ func (realDeps) RunWithLogger(
 func (realDeps) Output(ctx context.Context, command string, args ...string) (string, error) {
 	output, err := cmdexec.Output(ctx, command, args...)
 	if err != nil {
-		slog.WarnContext(ctx, "reading command output", "command", command, "err", err)
+		if command != defaultsCommand || len(args) == 0 || args[0] != "read-type" ||
+			!missingPreference(err) {
+			slog.WarnContext(ctx, "reading command output", "command", command, "err", err)
+		}
 
 		return output, fmt.Errorf("read output from %s: %w", command, err)
 	}
@@ -979,7 +982,10 @@ func (realDeps) PathExists(path string) bool {
 func (realDeps) ReadFile(path string) ([]byte, error) {
 	content, err := os.ReadFile(path)
 	if err != nil {
-		slog.Warn("platform/macos: read file", "path", path, "err", err)
+		if !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("platform/macos: read file", "path", path, "err", err)
+		}
+
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
 
