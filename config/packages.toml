@@ -14,7 +14,6 @@ common_packages = [
     "fd",
     "ffmpeg",
     "fping",
-    "fzf",
     "gh",
     "git",
     "git-delta",
@@ -45,7 +44,6 @@ common_packages = [
     "vim",
     "watch",
     "wget",
-    "zoxide",
     "zsh",
 ]
 
@@ -78,9 +76,11 @@ snap_packages = ["neovim"]
 brew_specific = [
     "ast-grep",
     "bottom",
+    "cloudflare-speed-cli",
     "doggo",
     "dust",
     "fastfetch",
+    "fzf",
     "MisterTea/et/et",
     "glow",
     "lazygit",
@@ -92,12 +92,15 @@ brew_specific = [
     "pnpm",
     "procs",
     "ssh-copy-id",
+    "starship",
     "tokei",
     "tree-sitter",
+    "tree-sitter-cli",
     "wireguard-go",
     "wireguard-tools",
     "xq",
     "yq",
+    "zoxide",
 ]
 
 brew_pinned_casks = ["google-chrome"]
