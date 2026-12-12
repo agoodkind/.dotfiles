@@ -845,8 +845,7 @@ func findArchiveToolBinary(dir string, tool string) (string, error) {
 	found, err := findArchiveEntry(
 		dir,
 		func(_ string, entry os.DirEntry) (bool, error) {
-			if entry.Name() != tool &&
-				strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name())) != tool {
+			if entry.Name() != tool {
 				return false, nil
 			}
 
@@ -920,7 +919,7 @@ func isPrefixedExecutableArchiveEntry(path string, entry os.DirEntry, tool strin
 		return false, fmt.Errorf("reading archive entry %s: %w", path, err)
 	}
 
-	return info.Mode()&0o111 != 0, nil
+	return info.Mode().IsRegular() && info.Mode()&0o111 != 0, nil
 }
 
 func copyExecutable(src, dst string) error {

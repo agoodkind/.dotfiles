@@ -112,6 +112,37 @@ func TestCustomToolVersions(t *testing.T) {
 	}
 }
 
+func TestInstallFromDirSelectsBinaryBeforeCompletions(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	archive := t.TempDir()
+	completions := filepath.Join(archive, "completions")
+	if err := os.Mkdir(completions, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(
+		filepath.Join(completions, "xh.bash"),
+		[]byte("completion"),
+		0o644,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(archive, "xh"), []byte("executable"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := installFromDir("xh", archive); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := os.ReadFile(filepath.Join(home, ".local", "bin", "xh"))
+	if err != nil || string(got) != "executable" {
+		t.Fatalf("installed xh contains %q, want executable: %v", got, err)
+	}
+}
+
 func TestToolInstallRequiresExecutable(t *testing.T) {
 	_, logger := isolatedTools(t)
 	entries := []catalog.ToolDeclaration{
