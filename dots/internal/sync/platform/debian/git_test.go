@@ -8,11 +8,100 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"goodkind.io/.dotfiles/internal/sync/platform"
+	"goodkind.io/.dotfiles/internal/sync/platform/toolchain"
+	"goodkind.io/.dotfiles/internal/telemetry"
 )
+
+type failedRustDownload struct{ err error }
+
+func (download failedRustDownload) DownloadToTempFile(
+	context.Context,
+	*telemetry.Logger,
+	string,
+) (string, error) {
+	return "", download.err
+}
+
+func TestRustSetupFailureStopsGitBuild(t *testing.T) {
+	t.Parallel()
+
+	failure := errors.New("rustup unavailable")
+	lookup := fakeCommandLookup{commands: map[string]bool{"apt-get": true}}
+	commands := &fakeCommandRunner{}
+	privileged := &fakePrivilegedRunner{}
+	installer := &Installer{
+		deps: Deps{Lookup: lookup, Commands: commands, Privileged: privileged},
+		toolchain: toolchain.New(toolchain.Deps{
+			Lookup:     lookup,
+			Downloader: failedRustDownload{err: failure},
+		}),
+	}
+
+	err := installer.installRustAndGit(
+		t.Context(),
+		platform.Host{Distribution: platform.DistributionUbuntu},
+		nil,
+	)
+	if !errors.Is(err, failure) || len(commands.runCalls) != 0 || len(privileged.calls) != 0 {
+		t.Fatalf(
+			"expected Rust failure before building Git, got %v, commands %v, privileged %v",
+			err,
+			commands.runCalls,
+			privileged.calls,
+		)
+	}
+}
+
+func TestGitBuildRequiresWorkingRustCommands(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"cargo", "rustc"} {
+		failure := errors.New("missing Rust toolchain")
+		commands := &fakeCommandRunner{
+			runErrs: map[string]error{debianCommandKey(name, "--version"): failure},
+		}
+		privileged := &fakePrivilegedRunner{}
+		installer := &Installer{deps: Deps{Commands: commands, Privileged: privileged}}
+
+		err := installer.installGitFromSource(t.Context(), nil, "", "")
+		if !errors.Is(err, failure) || !strings.Contains(err.Error(), name) ||
+			len(privileged.calls) != 0 {
+			t.Fatalf(
+				"expected %s failure before package changes, got %v and %v",
+				name,
+				err,
+				privileged.calls,
+			)
+		}
+	}
+}
+
+func TestGitInstallBuildsWithUserToolchain(t *testing.T) {
+	t.Parallel()
+
+	commands := &fakeCommandRunner{}
+	privileged := &fakePrivilegedRunner{}
+	installer := &Installer{deps: Deps{Commands: commands, Privileged: privileged}}
+	if err := installer.compileAndInstallGitSource(t.Context(), nil, "/build/git"); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(commands.runCalls) != 1 || commands.runCalls[0].command != "make" ||
+		!slices.Contains(commands.runCalls[0].args, "DESTDIR=/build/install") ||
+		!slices.Contains(commands.runCalls[0].args, "install") {
+		t.Fatalf("expected make to stage Git as the invoking user, got %v", commands.runCalls)
+	}
+
+	if len(privileged.calls) != 1 || privileged.calls[0].command != "cp" ||
+		!slices.Contains(privileged.calls[0].args, "/build/install/usr/local/.") {
+		t.Fatalf("expected only the staged files to require privileges, got %v", privileged.calls)
+	}
+}
 
 func TestGitVersionMeetsMinimum(t *testing.T) {
 	t.Parallel()

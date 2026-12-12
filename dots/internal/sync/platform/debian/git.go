@@ -254,6 +254,24 @@ func (installer *Installer) installGitFromSource(
 	tarballURL string,
 	expectedSHA256 string,
 ) error {
+	for _, command := range []string{"cargo", "rustc"} {
+		if err := installer.deps.Commands.RunWithLogger(
+			ctx,
+			logger,
+			command,
+			"--version",
+		); err != nil {
+			slog.WarnContext(ctx, "checking Git build prerequisite", "command", command, "err", err)
+
+			return fmt.Errorf(
+				"building Git %s requires a working %s: %w",
+				gitSourceVersion,
+				command,
+				err,
+			)
+		}
+	}
+
 	common.InfoContextf(
 		ctx,
 		logger,
@@ -319,7 +337,9 @@ func (installer *Installer) compileAndInstallGitSource(
 ) error {
 	jobsArg := "-j" + strconv.Itoa(max(runtime.NumCPU(), 1))
 	prefixArg := "prefix=" + gitSourceInstallPrefix
+	staging := filepath.Join(filepath.Dir(sourceDir), "install")
 
+	// Run the install target with the same Cargo environment as the build.
 	if err := installer.deps.Commands.RunWithLogger(
 		ctx,
 		logger,
@@ -330,6 +350,8 @@ func (installer *Installer) compileAndInstallGitSource(
 		"NO_TCLTK=1",
 		"NO_GETTEXT=1",
 		jobsArg,
+		"DESTDIR="+staging,
+		"install",
 	); err != nil {
 		slog.WarnContext(
 			ctx,
@@ -346,13 +368,12 @@ func (installer *Installer) compileAndInstallGitSource(
 	if err := installer.deps.Privileged.Run(
 		ctx,
 		logger,
-		"make",
-		"-C",
-		sourceDir,
-		prefixArg,
-		"NO_TCLTK=1",
-		"NO_GETTEXT=1",
-		aptCommandInstall,
+		"cp",
+		"--recursive",
+		"--preserve=links",
+		"--remove-destination",
+		filepath.Join(staging, gitSourceInstallPrefix)+"/.",
+		gitSourceInstallPrefix,
 	); err != nil {
 		slog.WarnContext(
 			ctx,

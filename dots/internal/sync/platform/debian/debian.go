@@ -152,10 +152,7 @@ func (installer *Installer) Install(ctx context.Context, request platform.Reques
 
 	for _, install := range []func() error{
 		func() error { return installer.installDebianPackages(ctx, request) },
-		func() error {
-			return installer.ensureMinimumGitVersion(ctx, request.Host, request.Logger)
-		},
-		func() error { return installer.toolchain.InstallRustupIfNeeded(ctx, request.Logger) },
+		func() error { return installer.installRustAndGit(ctx, request.Host, request.Logger) },
 		func() error { return installer.toolchain.InstallGoToolsIfNeeded(ctx, request.Logger) },
 	} {
 		if err := install(); err != nil {
@@ -168,6 +165,21 @@ func (installer *Installer) Install(ctx context.Context, request platform.Reques
 	}
 
 	return failures
+}
+
+// Git builds its Rust library with Cargo when the distribution Git is too old.
+func (installer *Installer) installRustAndGit(
+	ctx context.Context,
+	host platform.Host,
+	logger *telemetry.Logger,
+) error {
+	if err := installer.toolchain.InstallRustupIfNeeded(ctx, logger); err != nil {
+		slog.WarnContext(ctx, "preparing Rust before Git", "err", err)
+
+		return fmt.Errorf("prepare Rust before Git: %w", err)
+	}
+
+	return installer.ensureMinimumGitVersion(ctx, host, logger)
 }
 
 func (installer *Installer) installUbuntuPPAs(
