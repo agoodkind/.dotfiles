@@ -214,7 +214,22 @@ function _dots_exec() {
 # the same bash bootstrap _dots_exec uses. The name gives the perf tree a
 # dispatch node instead of a raw bash node, and the callsite wraps it in _async.
 function dots_dispatch() {
-    _dots_exec dispatch
+    local diagnostics exit_code
+    if diagnostics=$(DOTFILES_BACKGROUND_DISPATCH=1 _dots_exec dispatch 2>&1 >/dev/null); then
+        return 0
+    else
+        exit_code=$?
+    fi
+
+    # A failed bootstrap cannot call the Go notification writer.
+    if [[ "$diagnostics" != *"dots: dispatch notification queued"* ]]; then
+        local cache_dir="$HOME/.cache/dotfiles"
+        local log_path="$cache_dir/bootstrap.log"
+        mkdir -p "$cache_dir" || return 1
+        print -r -- "$diagnostics" >>"$log_path"
+        print -r -- "$(date '+%Y-%m-%d %H:%M:%S')|error|$log_path||Background dispatch could not start. Check the bootstrap log." >>"$cache_dir/notifications"
+    fi
+    return "$exit_code"
 }
 
 function zsh_perf() {

@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	cursorSync "goodkind.io/.dotfiles/internal/cursor/syncer"
 	dispatcher "goodkind.io/.dotfiles/internal/dispatch"
@@ -103,7 +105,7 @@ func Run(args []string) int {
 	case cmdSync:
 		return runSync(args[1:])
 	case cmdDispatch:
-		return runDispatch(args[1:])
+		return runDispatch(args[1:], logPath)
 	case cmdPerf:
 		return runPerf(args[1:])
 	case cmdRefreshShellCaches:
@@ -202,16 +204,28 @@ func runSync(args []string) int {
 	return exitOK
 }
 
-func runDispatch(args []string) int {
+func runDispatch(args []string, logPath string) int {
 	if slices.ContainsFunc(args, isHelpArg) {
 		logInfo("Usage: dots dispatch [worker...]")
 
 		return exitOK
 	}
 
-	err := dispatcher.RunWorkers(context.Background(), args)
-	if err != nil {
-		logError("dispatch failed", err)
+	ctx := telemetry.WithRun(context.Background())
+	if err := dispatcher.RunWorkers(ctx, args); err != nil {
+		appLogger.ErrorContextWithErr(ctx, "dispatch failed", err)
+		message := "Background dispatch failed: " + strings.Join(strings.Fields(err.Error()), " ")
+		if notifyErr := telemetry.Notify(
+			"error",
+			message,
+			logPath,
+			telemetry.RunID(ctx),
+		); notifyErr != nil {
+			logError("could not queue dispatch notification", notifyErr)
+		} else if os.Getenv("DOTFILES_BACKGROUND_DISPATCH") == "1" {
+			// Zsh reports bootstrap failures only if dispatch did not queue a notice.
+			fmt.Fprintln(os.Stderr, "dots: dispatch notification queued")
+		}
 
 		return exitError
 	}

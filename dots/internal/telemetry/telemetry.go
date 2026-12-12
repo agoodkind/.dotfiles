@@ -65,6 +65,7 @@ func ConfigureDefaultSlogFromEnv() {
 // directory. Each is resolved independently at its own entry point, so this
 // list exists for maintenance rather than for resolution.
 var cacheLogNames = []string{
+	"bootstrap.log",
 	"sync.log",
 	"dots.log",
 	"install.log",
