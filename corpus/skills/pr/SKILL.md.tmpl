@@ -114,14 +114,24 @@ When someone discovers a separate issue during an investigation, incident, or pr
 
 Explain what prompted the original work, what someone observed, and how that observation led to the issue this PR addresses. Link to relevant incident reports, discussions, tickets, or findings where they support the explanation. Include only enough background to connect the two issues without implying that this PR resolves the original one.
 
-Use inline links where immediate source context helps explain a claim. Group the remaining links in a compact `References` section at the top or bottom of the description, and link each source once. Add `Impact`, `Rollout`, or `Demo` only when the section provides distinct information needed for review.
+Use inline links where immediate source context helps explain a claim. Group the remaining links in a compact `References` section at the top or bottom of the description, and link each source once. Add `Impact` or `Demo` only when the section provides distinct information needed for review.
 
 Write the main explanation in connected prose under both headings.
 
 1. Under `Problem` or `New feature`, state the existing problem and its cause: "People lose their edits because the form reloads saved values after a failed save." Add the concrete consequence when it helps explain the problem.
-2. Under `Changes`, prefer “This PR” followed by a verb that states what the change adds, removes, or modifies. Explain what people or systems can do afterward without implying that the change has already taken effect.
+2. Under `Changes`, prefer “This PR” followed by a verb that states what the change adds, removes, or modifies. Explain what people or systems can do afterward, what happens automatically, and when the change takes effect. Avoid implying that the change has already taken effect.
 
 Avoid “Users now” and similar claims throughout `Changes`. In later sentences, explain the specific action or condition instead of repeating “This PR” or referring to the PR as “it.” When a setting controls the behavior, verify the setting and value in the source and explain who can set it and what happens when they do.
+
+When a change requires manual action, monitoring, coordination with another PR, or waiting for a specific condition before proceeding, add a separate section after `### Changes`.
+
+Choose a heading that fits the work, such as `### Rollout instructions`, `### Post-merge instructions`, `### Deployment instructions`, or `### Merge order`.
+
+Explain what happens automatically when the PR merges, what someone must do next, and how to determine when it is safe to proceed. When timing or ordering matters, explain what would happen if someone proceeded too early.
+
+Link directly to relevant dashboards, deployment workflows, dependent PRs, and feature flags. Verify each dependency against the actual deployment behavior.
+
+Omit this section when the change does not require additional action or supervision.
 
 Use this structure for a bug, limitation, or maintenance change:
 
@@ -267,6 +277,46 @@ This PR publishes each committed account change with its reason, changed fields,
 - Design: [Retire account replication](https://example.com/design/account-events)
 - Reference: [Account event payload](https://example.com/reference/account-events)
 - Depends on: [Event infrastructure](https://github.com/example-org/example-repo/pull/123)
+```
+
+### Coordinating dependent PRs
+
+```markdown
+Title: Add storage for delivery instructions on orders
+
+### Problem
+
+Customers cannot provide delivery instructions at checkout because the orders database lacks a field to store them.
+
+### Changes
+
+This PR adds a nullable `delivery_instructions` column to the `orders` table. Existing orders remain valid without delivery instructions.
+
+### Merge order
+
+Merging this PR automatically starts the production database migration.
+
+Wait for the [production migration](https://example.com/deployments/orders) to succeed before merging [PR #42](https://example.com/pull/42). Merging PR #42 automatically deploys a version of the Orders API that reads `delivery_instructions`. Order queries will fail if the column does not exist yet.
+```
+
+### Enabling a feature flag
+
+```markdown
+Title: Let customers add delivery instructions at checkout
+
+### Problem
+
+Customers must contact support after placing an order to provide delivery instructions.
+
+### Changes
+
+This PR adds a delivery instructions field to checkout and updates the Orders API to save those instructions with each order.
+
+### Rollout instructions
+
+After this PR merges, monitor the [Orders API deployment dashboard](https://example.com/dashboards/orders-api).
+
+Wait until every production instance runs the new version before enabling [CHECKOUT_DELIVERY_INSTRUCTIONS](https://example.com/flags/checkout-delivery-instructions). Older instances accept orders but silently discard delivery instructions.
 ```
 
 ### Provider References
