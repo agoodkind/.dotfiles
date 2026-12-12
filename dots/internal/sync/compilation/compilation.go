@@ -5,10 +5,13 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/template"
 
@@ -54,63 +57,122 @@ func HasGeneratedMarker(content string) bool {
 		strings.Contains(content, GeneratedAgentHTMLMarker)
 }
 
-// CompileZshFiles compiles all .zsh files found under standard dotfiles directories.
-func CompileZshFiles(ctx context.Context, dotfiles string, logger *telemetry.Logger) error {
+//go:embed compile.zsh
+var compileScript string
+
+// CompileZshFiles compiles stale dotfiles and any installed Zinit sources.
+func CompileZshFiles(
+	ctx context.Context,
+	dotfiles string,
+	logger *telemetry.Logger,
+	optionalDirs ...string,
+) error {
 	dirs := []string{
 		filepath.Join(dotfiles, "zshrc"),
-		util.ZinitDir(),
 		filepath.Join(dotfiles, "home"),
 		filepath.Join(dotfiles, "bin"),
 	}
-	for _, dir := range dirs {
-		_ = filepath.WalkDir(
-			dir,
-			func(path string, entry os.DirEntry, err error) error {
-				if err != nil {
-					return err
-				}
+	optionalDirs = append(optionalDirs, util.ZinitDir())
+	compiled := 0
 
-				if entry.IsDir() {
-					return nil
-				}
+	for _, dir := range append(dirs, optionalDirs...) {
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) && slices.Contains(optionalDirs, dir) {
+				continue
+			}
 
-				name := filepath.Base(path)
-				if !strings.HasSuffix(name, ".zsh") && name != ".zshrc" {
-					return nil
-				}
+			slog.WarnContext(ctx, "opening Zsh directory", "dir", dir, "err", err)
 
-				compiled := path + ".zwc"
-				if NeedsCompile(path, compiled) {
-					_ = cmdexec.RunWithLogger(
-						ctx,
-						logger,
-						"zsh",
-						"-c",
-						fmt.Sprintf("zcompile %q", path),
-					)
-				}
+			return fmt.Errorf("opening Zsh directory %s: %w", dir, err)
+		}
 
-				return nil
-			},
-		)
+		count, err := compileZshDir(ctx, root, logger)
+		_ = root.Close()
+		if err != nil {
+			return err
+		}
+
+		compiled += count
+	}
+
+	if logger != nil {
+		logger.InfoContext(ctx, fmt.Sprintf("compiled %d file(s)", compiled))
 	}
 
 	return nil
 }
 
-// NeedsCompile reports whether source is newer than target and requires recompilation.
-func NeedsCompile(source string, target string) bool {
+func compileZshDir(ctx context.Context, root *os.Root, logger *telemetry.Logger) (int, error) {
+	compiled := 0
+	err := fs.WalkDir(
+		root.FS(),
+		".",
+		func(rel string, entry fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+
+			if entry.IsDir() {
+				return nil
+			}
+
+			if !strings.HasSuffix(entry.Name(), ".zsh") && entry.Name() != ".zshrc" {
+				return nil
+			}
+
+			path := filepath.Join(root.Name(), filepath.FromSlash(rel))
+			stale, err := needsCompile(path)
+			if err != nil || !stale {
+				return err
+			}
+
+			if err := cmdexec.RunWithLogger(
+				ctx,
+				logger,
+				"zsh",
+				"-fc",
+				compileScript,
+				"compile.zsh",
+				path,
+			); err != nil {
+				return fmt.Errorf("compiling %s: %w", path, err)
+			}
+
+			compiled++
+
+			return nil
+		},
+	)
+	if err != nil {
+		slog.WarnContext(ctx, "processing Zsh files", "dir", root.Name(), "err", err)
+
+		return compiled, fmt.Errorf("processing Zsh files in %s: %w", root.Name(), err)
+	}
+
+	return compiled, nil
+}
+
+func needsCompile(source string) (bool, error) {
 	sourceInfo, err := os.Stat(source)
 	if err != nil {
-		return false
+		slog.Warn("checking Zsh source", "err", err)
+
+		return false, fmt.Errorf("checking Zsh source: %w", err)
 	}
 
-	targetInfo, err := os.Stat(target)
+	targetInfo, err := os.Stat(source + ".zwc")
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+
 	if err != nil {
-		return true
+		slog.Warn("checking Zsh bytecode", "err", err)
+
+		return false, fmt.Errorf("checking Zsh bytecode: %w", err)
 	}
 
-	return sourceInfo.ModTime().After(targetInfo.ModTime())
+	return sourceInfo.ModTime().After(targetInfo.ModTime()), nil
 }
 
 //go:embed completions.zsh
