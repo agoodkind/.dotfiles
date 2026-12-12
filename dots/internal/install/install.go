@@ -68,14 +68,17 @@ func Run(ctx context.Context, args ...string) error {
 	defer logger.Close()
 	defer func() {
 		installLogger = nil
-		runner.SetLogger(nil)
 	}()
-	runner.SetLogger(logger)
+	ctx = runner.WithLogger(ctx, logger)
 	_ = os.Setenv("DOTFILES_LOG", logPath)
 	stdinReader = bufio.NewReader(os.Stdin)
 	done := logger.SectionContext(ctx, "Install")
 	defer done()
 
+	return runInstall(ctx, args)
+}
+
+func runInstall(ctx context.Context, args []string) error {
 	useDefaults, syncOpts, showHelp, err := parseInstallArgs(args)
 	if err != nil {
 		return err

@@ -140,7 +140,7 @@ func runWithLogger(
 	args ...string,
 ) error {
 	slog.InfoContext(ctx, "cmdexec: running command with logger", "command", command)
-	cmd := runner.CommandWithContext(ctx, "", command, args...)
+	cmd := runner.CommandWithContext(runner.WithLogger(ctx, logger), "", command, args...)
 	if env != nil {
 		cmd.Env = env
 	} else if command != "bash" && !strings.Contains(command, "bash") {
@@ -151,15 +151,6 @@ func runWithLogger(
 		)
 	}
 
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = runner.NewCommandOutputWriter(runner.CommandOutputWriterConfig{
-		Logger:   logger,
-		Fallback: os.Stdout,
-	})
-	cmd.Stderr = runner.NewCommandOutputWriter(runner.CommandOutputWriterConfig{
-		Logger:   logger,
-		Fallback: os.Stderr,
-	})
 	if err := cmd.Run(); err != nil {
 		slog.WarnContext(ctx, "cmdexec: command failed", "command", command, "err", err)
 		return fmt.Errorf("running %s: %w", command, err)

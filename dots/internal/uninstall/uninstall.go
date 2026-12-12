@@ -47,9 +47,8 @@ func Run(ctx context.Context, args ...string) error {
 	defer logger.Close()
 	defer func() {
 		uninstallLogger = nil
-		runner.SetLogger(nil)
 	}()
-	runner.SetLogger(logger)
+	ctx = runner.WithLogger(ctx, logger)
 	_ = os.Setenv("DOTFILES_LOG", logPath)
 	done := logger.SectionContext(ctx, "Uninstall")
 	defer done()

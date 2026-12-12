@@ -15,7 +15,6 @@ import (
 	"goodkind.io/.dotfiles/internal/githook"
 	installer "goodkind.io/.dotfiles/internal/install"
 	perfcmd "goodkind.io/.dotfiles/internal/perf"
-	"goodkind.io/.dotfiles/internal/runner"
 	syncer "goodkind.io/.dotfiles/internal/sync"
 	"goodkind.io/.dotfiles/internal/sync/compilation"
 	"goodkind.io/.dotfiles/internal/sync/corpus"
@@ -86,10 +85,8 @@ func Run(args []string) int {
 
 	appLogger = logger
 	defer logger.Close()
-	runner.SetLogger(logger)
 	defer func() {
 		appLogger = nil
-		runner.SetLogger(nil)
 	}()
 
 	if len(args) == 0 {

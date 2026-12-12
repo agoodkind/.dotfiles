@@ -266,8 +266,7 @@ func RunWorkers(ctx context.Context, selectedWorkers []string) error {
 		return fmt.Errorf("creating dispatch logger: %w", err)
 	}
 	defer dispatchLogger.Close()
-	runner.SetLogger(dispatchLogger)
-	defer runner.SetLogger(nil)
+	ctx = runner.WithLogger(ctx, dispatchLogger)
 	if err := util.MkdirAll(filepath.Dir(filepath.Clean(logPath)), 0o755); err != nil {
 		return fmt.Errorf("creating log directory: %w", err)
 	}

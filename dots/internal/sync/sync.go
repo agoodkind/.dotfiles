@@ -101,8 +101,7 @@ func run(ctx context.Context, options Options, selectWork schedule) error {
 	defer lockFile.Close()
 	defer syscall.Flock(flockFdInt, syscall.LOCK_UN)
 
-	runner.SetLogger(logger)
-	defer runner.SetLogger(nil)
+	ctx = runner.WithLogger(ctx, logger)
 	_ = os.Setenv(dotfilesLogEnvKey, logPath)
 
 	notify := newNotifier(ctx, logger, logPath)
