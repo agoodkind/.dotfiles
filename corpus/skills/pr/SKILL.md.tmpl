@@ -101,9 +101,11 @@ Examples:
 
 Write for a lightly technical reviewer who may have no prior context. The reviewer should understand the behavioral or qualitative change in one pass.
 
-Use `Problem` or `New feature`, followed by `Changes`. Use a few inline links where immediate source context helps explain a claim. Group the remaining links in a compact `References` section at the top or bottom of the description, and link each source once. Add `Impact`, `Rollout`, or `Demo` only when the section provides distinct information needed for review.
+Every PR, including a small fix, must include a `### Problem` or `### New feature` heading followed by a `### Changes` heading.
 
-Write the main explanation as two short paragraphs in this order:
+Use inline links where immediate source context helps explain a claim. Group the remaining links in a compact `References` section at the top or bottom of the description, and link each source once. Add `Impact`, `Rollout`, or `Demo` only when the section provides distinct information needed for review.
+
+Write the main explanation in connected prose under both headings.
 
 1. Under `Problem` or `New feature`, state the existing problem and its cause: "People lose their edits because the form reloads saved values after a failed save." Add the concrete consequence when it helps explain the problem.
 2. Under `Changes`, state what this PR changes and what people or systems can do afterward. Include only behavior the change supports.
@@ -160,6 +162,8 @@ Writing rules:
 - Reject bloviating. `Bloviate` means to write verbosely and windily, so remove pompous, inflated, self-important, or low-substance prose.
 - Keep each paragraph readable, avoid densely packed formatting. Optimize for quick scanning of the PR description from a distance.
 - Prefer everyday product or system nouns before code names, especially in the first explanation.
+- When a sentence reads more clearly with the action, condition, or person first, start there instead of routinely opening with “The” and a component name.
+- Explain related operations together when their order or interaction determines what people experience. When a decision involves a tradeoff, explain which requirement led to it and how the resulting limitation affects users or operators.
 - Explain why the change exists, not only what changed. If linked context says the old path is being retired, a new system is becoming the source of truth, or an event/API is now the official contract, include that reason.
 - Include only details that help the reviewer understand, verify, or safely ship the PR.
 - The PR description gives high-level context. The PR diff shows the code change.
@@ -182,14 +186,13 @@ Link and Markdown rules:
 Media rules:
 
 - Attach relevant photo, screenshot, or video proof with the procedure in Step 7. State the observed behavior and environment beside the media.
-- Use a before/after table when the visual change is easier to review side by side.
+- Pair visual comparisons with short captions that tell reviewers what to inspect.
 
-Comparison rules:
+### Choose a format for supporting details
 
-- Prefer a before-and-after table when a change has directly comparable behavior, contracts, workflows, or visuals. Use the table when it lets the reviewer answer a real question faster than prose.
-- Make each row synthesize a reviewer-visible consequence, risk, or invariant. Do not inventory changed files, symbols, or line-level implementation.
-- Skip the table when it would only restate the diff or repeat the surrounding prose.
-- For visual changes, pair the media with short outcome-focused captions so the reviewer knows what to inspect.
+When reviewers need to consider distinct effects independently, present them as a short list. A compact Mermaid diagram can clarify how components depend on each other or when operations run.
+
+Use a table when a side-by-side comparison makes measurements, configurations, behavior, contracts, workflows, or visual changes easier to assess. Each row should show a result, risk, or constraint that matters to reviewers. Omit file and symbol inventories and avoid repeating details that reviewers can already see in the prose or diff.
 
 ## Examples
 
@@ -206,10 +209,11 @@ Title: [ACME-241] Preserve profile edits when saving fails
 
 ### Problem
 
-When a profile save fails, the form reloads the last saved values and erases the edits.
-This forces people to reenter them before retrying.
+Users lose their edits when a failed save reloads their previous profile values.
 
-This PR preserves the edits during a failed save and displays the error beside the Save button for a retry.
+### Changes
+
+Users can retry without reentering their edits. An error beside Save explains what went wrong.
 ```
 
 ### New Feature With Context
@@ -268,6 +272,8 @@ Title: [ACME-310] Update PR skill workflow for existing PR state
 
 Agents can overwrite an open PR during a review because the workflow combines branch inspection with description edits.
 
+### Changes
+
 This PR separates those actions and requires an explicit request before changing an open PR's description.
 ```
 
@@ -284,12 +290,14 @@ Title: Clear stale retry warning after recovery
 
 ### Problem
 
-A recovered save looks unsuccessful because the retry handler displays the earlier failure warning after the response succeeds.
+Users still see a failure warning after a successful retry.
 
-This PR clears the warning when the retry succeeds and displays the save confirmation.
+### Changes
+
+After a successful retry, a save confirmation replaces the warning.
 ```
 
-This small follow-up has no ticket, so the title and body omit ticket placeholders instead of inventing tracking context.
+Omit ticket placeholders from both the title and body when a follow-up lacks a ticket.
 
 ### Linked Text
 
@@ -319,13 +327,15 @@ Title: Preserve catalog sort after clearing filters
 
 ### Problem
 
-The `Clear filters` action resets the catalog's sort order, requiring people to select their preferred order again.
+Shoppers lose their preferred sort order when they select `Clear filters`.
 
-This PR clears the filters while preserving the selected sort order, so people can continue browsing the catalog with their preferred sort.
+### Changes
+
+Shoppers can clear filters without changing their sort order.
 
 | Before | After |
 | --- | --- |
-| `Clear filters` removes the active filters and returns the catalog to the default sort, so people have to select their preferred order again. | `Clear filters` removes the active filters and leaves the selected sort order in place. |
+| Clearing a size filter resets price sorting to relevance. | All sizes appear in order from lowest to highest price. |
 ```
 
 This table explains the user consequence. It does not list the changed screens, handlers, or state fields.
@@ -341,16 +351,109 @@ Title: [ACME-218] Publish warehouse inventory changes
 
 ### New feature
 
-Warehouse displays are becoming stale between polls because the inventory service only provides full snapshots.
+Warehouse displays cannot show stock changes between polls because they only receive full inventory snapshots.
 
-This PR publishes each committed inventory change with the item, location, quantity delta, and resulting quantity.
+### Changes
+
+Displays can subscribe to individual inventory changes as soon as each update commits.
 
 | Before | After |
 | --- | --- |
-| Warehouse displays replace their stock from a full snapshot and remain stale until the next poll. | The inventory service publishes `inventory.changed` after the change commits, including the item, location, quantity delta, and resulting quantity. |
+| Each poll replaces all stock counts from a snapshot. | Each `inventory.changed` event provides an item, location, quantity change, and resulting quantity. |
 ```
 
 This table defines the boundary reviewers must validate. It does not repeat publisher class names or serialization changes from the diff.
+
+### Search timings
+
+```markdown
+Title: Share category information across searches
+
+### Problem
+
+Product and category searches repeatedly query a database for category information that rarely changes.
+
+### Changes
+
+Both searches share a cache. Once either search retrieves category information, subsequent requests can reuse it until the cache expires.
+
+In staging, we timed identical searches against the same catalog before and after enabling caching.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Product search | 410 ms | 150 ms |
+| Category search | 645 ms | 240 ms |
+| Search page load | 1,055 ms | 390 ms |
+```
+
+### Distinct effects
+
+```markdown
+Title: Send restock notifications when inventory changes
+
+### Problem
+
+Customers can wait nearly an hour for a restock notification because inventory checks run hourly.
+
+### Changes
+
+Inventory updates now trigger a check for restock subscriptions.
+
+- Subscribers receive a notification within seconds of a product returning to stock.
+- Customers who already bought that product stop receiving restock notifications for it.
+- Operators can restore hourly checks by disabling automatic notifications.
+```
+
+### Order of operations
+
+````markdown
+Title: Generate thumbnails after confirming photo uploads
+
+### Problem
+
+Large photo uploads can time out while users wait for thumbnail generation to finish.
+
+### Changes
+
+Users receive confirmation as soon as their original photo finishes uploading. A background worker generates a thumbnail before publishing each photo in its gallery.
+
+```mermaid
+flowchart LR
+    A[Save original photo] --> B[Confirm upload]
+    B --> C[Generate thumbnail]
+    C --> D[Publish photo in gallery]
+```
+````
+
+### Delivery tradeoff
+
+```markdown
+Title: Stop automatic retries after an interrupted confirmation email
+
+### Problem
+
+Customers sometimes receive duplicate order confirmations when a connection drops after an email server accepts a message but before it acknowledges delivery.
+
+### Changes
+
+To avoid duplicates, we record each delivery attempt before sending an email and skip automatic retries after a lost connection.
+
+Customers may miss a confirmation if a connection fails before delivery. Support staff can resend one from the order page.
+```
+
+### Conditional behavior
+
+```markdown
+Title: Allow backorders at participating stores
+
+### New feature
+
+Customers cannot buy out-of-stock products online even when a store accepts backorders.
+
+### Changes
+
+At stores that accept backorders, customers can purchase unavailable products and see an estimated shipping date during checkout. At other stores, customers must remove unavailable products before completing their purchase.
+```
 
 ### Visual Comparison
 
@@ -362,16 +465,18 @@ Title: Explain why upload is disabled
 
 ### Problem
 
-People cannot identify why `Upload` is disabled because the dialog omits its file selection requirement.
+People cannot tell why `Upload` stays disabled before they select a file.
 
-This PR explains that selecting a file enables `Upload`.
+### Changes
+
+Instructions beside `Upload` explain how to enable it.
 
 ### Demo
 
 | Before | After |
 | --- | --- |
 | ![Before Acme upload dialog](https://example.com/acme-upload-before.png) | ![After Acme upload dialog](https://example.com/acme-upload-after.png) |
-| The disabled action does not provide actionable recovery guidance. | Helper text explains that selecting a file enables `Upload`. |
+| Users see a disabled button without instructions. | A hint reads “Select a file to enable Upload.” |
 ```
 
 This table tells the reviewer what changed visually and what outcome to inspect. It does not narrate spacing, color, or component edits already visible in the diff.
@@ -394,18 +499,18 @@ Do not wait for confirmation before writing to GitHub.
 
 Create pull requests as ready for review. Use `--draft` only when the operator explicitly requests a draft pull request.
 
-Use the narrowest command that matches the planned action:
+Save the proposed description to a temporary Markdown file and pass it to GitHub CLI with `--body-file`. For a title-only edit, omit the body argument to preserve the existing description.
 
 ```bash
-gh pr create --title '<title>' --body '<description>'
-gh pr edit --title '<title>' --body '<description>'
+gh pr create --title '<title>' --body-file path/to/pr-body.md
+gh pr edit --title '<title>' --body-file path/to/pr-body.md
 gh pr edit --title '<title>'
-gh pr edit --body '<description>'
+gh pr edit --body-file path/to/pr-body.md
 ```
 
 Immediately after creating a pull request, post its URL in a user-visible message before continuing with other work. Include the URL again in the final response.
 
-If creation or update fails, report the error and stop.
+If an upload fails, follow the attachment recovery instructions below. Report other creation or update errors and stop.
 
 ### Attach photo and video proof
 
@@ -415,11 +520,11 @@ GitHub CLI uploads local images and videos with `--attach`. The repository requi
 2. Write the PR body or comment to a Markdown file. Reference each local image with meaningful alt text. Put each video reference alone in its paragraph:
 
    ```markdown
-   The form retains entered values after the server rejects the save.
+   Users retain their profile edits after a failed save.
 
-   ![The form retains entered values and displays the save error](./proof.png)
+   ![Profile edits remain visible beside a save error](./proof.png)
 
-   The recording shows the failed save and successful retry.
+   In this recording, a user retries successfully without reentering any values.
 
    ![](./proof.mp4)
    ```
@@ -439,24 +544,38 @@ GitHub CLI uploads local images and videos with `--attach`. The repository requi
    To append a photo without replacing an existing PR body, run:
 
    ```bash
-   gh pr edit <pr-number> --attach './proof.png#The form displays the save error'
+   gh pr edit <pr-number> --attach './proof.png#Profile edits remain visible beside a save error'
    ```
 
    The `#` suffix supplies image alt text for appended files. Without it, GitHub CLI uses the filename. Videos do not support alt text; describe the demonstrated behavior in adjacent prose.
 
-4. Re-read the saved PR body or comment and inspect it on GitHub. Verify that local references were replaced, images render, and videos play. If an upload fails, inspect the saved content before retrying. Some files may already have uploaded despite a nonzero exit status. Retry only missing attachments.
+4. Read the saved PR body or comment to find each uploaded video URL. If GitHub appended a URL, place it beside the behavior it demonstrates or in the intended comparison cell. Remove duplicate references without uploading the video again. When replacing an outdated recording, keep any original recording that still demonstrates the previous behavior.
+5. Inspect the rendered PR or comment on GitHub. Confirm that each attachment appears once in its intended location, images display, videos play, and local paths no longer appear.
 
-## Step 8: Return The Final Output
+If an upload fails, inspect the saved content before retrying. GitHub may have accepted some files before the command failed. Retry only missing attachments.
 
-After the GitHub change succeeds, output only the Slack message. Do not add operational preamble, status narration, separate PR URL blocks, fences, headings, or any other text.
+## Step 8: Verify The Published PR
+
+After creating or updating a PR, read its published title, description, and full diff on GitHub.
+
+```bash
+gh pr view --json title,body,url,state,files,headRefOid
+gh pr diff
+```
+
+Check each claim in the review message against the changes reviewers can inspect in this PR. Exclude local reports, temporary files, and work from other PRs unless this PR includes them.
+
+## Step 9: Return The Final Output
+
+After verifying the published PR, output only the Slack message. Do not add operational preamble, status narration, separate PR URL blocks, fences, headings, or any other text.
 
 The Slack message is a human one-liner for the code review channel and must be a single sentence, starting with a capital letter and ending with the PR URL.
 Use single backticks around unlinked symbols and code-like terms.
 Do not narrate the user's conversation or changes made between the start and end of the task.
 The Slack message should state the changes in the entire PR compared with the default branch, not only the changes in the previous commit.
 
-Example:
+For example, suppose an agent generates a local report of failed orders and opens a PR that only corrects recovery instructions in an order failure alert.
 
 ```text
-Strengthen `pr` skill discouragement of non-material `### Testing` sections https://github.com/example-org/example-repo/pull/123
+Correct recovery instructions in order failure alerts https://github.com/example-org/example-repo/pull/123
 ```
