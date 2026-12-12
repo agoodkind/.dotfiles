@@ -87,8 +87,7 @@ func TestRunForcesLinkedWorktreeDryRun(t *testing.T) {
 
 func syncOptionsForTest() Options {
 	return Options{
-		RepairMode:     false,
-		QuickMode:      true,
+		Mode:           Quick,
 		SkipGit:        true,
 		SkipNetwork:    true,
 		SkipCorpusSync: true,

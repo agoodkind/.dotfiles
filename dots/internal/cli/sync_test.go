@@ -30,3 +30,10 @@ func TestManualSyncReportsTemporaryFailureWhenBusy(t *testing.T) {
 		t.Fatalf("a busy sync returned %d, want temporary failure (75)", status)
 	}
 }
+
+func TestSyncRejectsConflictingModes(t *testing.T) {
+	t.Setenv("DOTFILES_LOG", filepath.Join(t.TempDir(), "sync.log"))
+	if status := Run([]string{"sync", "--quick", "--extensive", "--dry-run"}); status != exitUsage {
+		t.Fatalf("conflicting modes returned %d, want usage error", status)
+	}
+}

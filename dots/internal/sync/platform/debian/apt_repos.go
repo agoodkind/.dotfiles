@@ -2,6 +2,7 @@ package debian
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -28,14 +29,14 @@ const (
 
 func (installer *Installer) installAptRepos(
 	ctx context.Context,
-	host platform.Host,
+	request platform.Request,
 	cfg *catalog.PackageConfig,
-	logger *telemetry.Logger,
-) bool {
-	if cfg == nil || len(cfg.AptRepos) == 0 {
-		return false
+) (bool, error) {
+	if len(cfg.AptRepos) == 0 {
+		return false, nil
 	}
 
+	logger := request.Logger
 	if err := installer.deps.Privileged.Run(
 		ctx,
 		logger,
@@ -43,23 +44,27 @@ func (installer *Installer) installAptRepos(
 		"install",
 		"-y",
 		"-qq",
+		"--no-upgrade",
 		"gnupg",
 		"ca-certificates",
 	); err != nil {
-		slog.WarnContext(ctx, "installAptRepos: installing gnupg", "err", err)
-		common.WarnContext(ctx, logger, "  failed to install gnupg; skipping apt repos")
+		slog.WarnContext(ctx, "installing apt repository prerequisites", "err", err)
 
-		return false
+		return false, fmt.Errorf("install gnupg and ca-certificates for apt repositories: %w", err)
 	}
 
+	var failures error
 	ooklaReady := false
 
 	addedRepos := make([]catalog.AptRepo, 0, len(cfg.AptRepos))
 	for _, repo := range cfg.AptRepos {
-		ready, err := installer.installAptRepo(ctx, host, repo, logger)
+		ready, err := installer.installAptRepo(ctx, request.Host, repo, logger)
 		if err != nil {
-			slog.WarnContext(ctx, "installAptRepos: adding apt repo", "id", repo.ID, "err", err)
-			common.WarnContextf(ctx, logger, "  failed to add apt repo %s", repo.ID)
+			failures = errors.Join(failures, fmt.Errorf("add apt repository %s: %w", repo.ID, err))
+			if request.StrictMode {
+				return false, failures
+			}
+
 			continue
 		}
 
@@ -73,19 +78,25 @@ func (installer *Installer) installAptRepos(
 		}
 	}
 
-	if len(addedRepos) == 0 {
-		return ooklaReady
+	if len(addedRepos) > 0 {
+		if err := installer.deps.Privileged.Run(
+			ctx,
+			logger,
+			"apt-get",
+			"update",
+			"-qq",
+		); err != nil {
+			slog.WarnContext(ctx, "refreshing apt metadata after adding repositories", "err", err)
+			installer.rollbackAptRepos(ctx, logger, addedRepos)
+
+			return false, errors.Join(
+				failures,
+				fmt.Errorf("apt-get update after adding repositories: %w", err),
+			)
+		}
 	}
 
-	if err := installer.deps.Privileged.Run(ctx, logger, "apt-get", "update", "-qq"); err != nil {
-		slog.WarnContext(ctx, "installAptRepos: apt-get update after repos", "err", err)
-		common.WarnContext(ctx, logger, "  apt-get update after apt repos failed")
-		installer.rollbackAptRepos(ctx, logger, addedRepos)
-
-		return false
-	}
-
-	return ooklaReady
+	return ooklaReady, failures
 }
 
 func (installer *Installer) rollbackAptRepos(

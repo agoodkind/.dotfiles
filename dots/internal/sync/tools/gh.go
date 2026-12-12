@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -32,7 +33,7 @@ var skillReferencePattern = regexp.MustCompile(
 func installGHExtension(
 	ctx context.Context,
 	tool catalog.ToolDeclaration,
-	strictMode bool,
+	extensive bool,
 	logger *telemetry.Logger,
 ) error {
 	if tool.Repo == "" {
@@ -42,6 +43,7 @@ func installGHExtension(
 	output, err := cmdexec.OutputWithLogger(ctx, logger, "gh", "extension", "list")
 	if err != nil {
 		slog.WarnContext(ctx, "listing GitHub CLI extensions", "err", err)
+
 		return fmt.Errorf("listing GitHub CLI extensions: %w; install and authenticate gh", err)
 	}
 
@@ -75,9 +77,11 @@ func installGHExtension(
 			tool.Repo,
 		); err != nil {
 			slog.WarnContext(ctx, "installing GitHub CLI extension", "repo", tool.Repo, "err", err)
+
 			return fmt.Errorf("installing extension %s: %w", tool.Repo, err)
 		}
-	} else if !strictMode {
+	} else if extensive {
+		// GitHub CLI checks the installed revision before upgrading without --force.
 		if err := cmdexec.RunWithLogger(
 			ctx,
 			logger,
@@ -101,6 +105,7 @@ func installGHExtension(
 
 	if err := cmdexec.RunWithLogger(ctx, logger, "gh", tool.Bin, "--help"); err != nil {
 		slog.WarnContext(ctx, "verifying GitHub CLI extension", "extension", tool.Bin, "err", err)
+
 		return fmt.Errorf("verifying extension %s: %w", tool.Bin, err)
 	}
 
@@ -110,7 +115,7 @@ func installGHExtension(
 func installGHSkill(
 	ctx context.Context,
 	tool catalog.ToolDeclaration,
-	strictMode bool,
+	extensive bool,
 	logger *telemetry.Logger,
 ) error {
 	if tool.Repo == "" || len(tool.Destinations) == 0 {
@@ -120,8 +125,11 @@ func installGHSkill(
 	home, err := os.UserHomeDir()
 	if err != nil {
 		slog.WarnContext(ctx, "resolving skill installation home", "err", err)
+
 		return fmt.Errorf("resolving skill installation home: %w", err)
 	}
+
+	var failures []error
 
 	for _, relative := range tool.Destinations {
 		destination, err := corpus.ResolveOutputDest(home, relative)
@@ -135,22 +143,27 @@ func installGHSkill(
 				err,
 			)
 
-			return fmt.Errorf("resolving skill destination %s: %w", relative, err)
+			failures = append(
+				failures,
+				fmt.Errorf("resolving skill destination %s: %w", relative, err),
+			)
+
+			continue
 		}
 
-		if err := installGHSkillAt(ctx, tool, destination, strictMode, logger); err != nil {
-			return err
+		if err := installGHSkillAt(ctx, tool, destination, extensive, logger); err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", relative, err))
 		}
 	}
 
-	return nil
+	return errors.Join(failures...)
 }
 
 func installGHSkillAt(
 	ctx context.Context,
 	tool catalog.ToolDeclaration,
 	destination string,
-	strictMode bool,
+	extensive bool,
 	logger *telemetry.Logger,
 ) error {
 	skillPath := filepath.Join(destination, tool.Bin)
@@ -176,31 +189,37 @@ func installGHSkillAt(
 			destination,
 		); err != nil {
 			slog.WarnContext(ctx, "installing GitHub skill", "skill", tool.Bin, "err", err)
+
 			return fmt.Errorf("installing skill %s: %w; use gh with skill support", tool.Bin, err)
 		}
 	case err != nil:
 		slog.WarnContext(ctx, "checking skill directory", "path", skillPath, "err", err)
+
 		return fmt.Errorf("checking skill directory %s: %w", skillPath, err)
 	default:
 		if err := verifyGHSkill(skillPath, tool); err != nil {
 			return err
 		}
 
-		if !strictMode {
-			if err := cmdexec.RunWithLogger(
-				ctx,
-				logger,
-				"gh",
-				"skill",
-				"update",
-				tool.Bin,
-				"--all",
-				"--dir",
-				destination,
-			); err != nil {
-				slog.WarnContext(ctx, "updating GitHub skill", "skill", tool.Bin, "err", err)
-				return fmt.Errorf("updating skill %s: %w", tool.Bin, err)
-			}
+		if !extensive {
+			return nil
+		}
+
+		// GitHub CLI compares tree hashes and preserves pinned skills.
+		if err := cmdexec.RunWithLogger(
+			ctx,
+			logger,
+			"gh",
+			"skill",
+			"update",
+			tool.Bin,
+			"--all",
+			"--dir",
+			destination,
+		); err != nil {
+			slog.WarnContext(ctx, "updating GitHub skill", "skill", tool.Bin, "err", err)
+
+			return fmt.Errorf("updating skill %s: %w", tool.Bin, err)
 		}
 	}
 
@@ -211,6 +230,7 @@ func verifyGHSkill(skillPath string, tool catalog.ToolDeclaration) error {
 	content, err := os.ReadFile(filepath.Join(skillPath, "SKILL.md"))
 	if err != nil {
 		slog.Warn("reading GitHub skill", "skill", tool.Bin, "err", err)
+
 		return fmt.Errorf("reading skill %s: %w", tool.Bin, err)
 	}
 
@@ -225,6 +245,7 @@ func verifyGHSkill(skillPath string, tool catalog.ToolDeclaration) error {
 	var document ghSkillDocument
 	if err := yaml.Unmarshal([]byte(parts[1]), &document); err != nil {
 		slog.Warn("parsing GitHub skill frontmatter", "skill", tool.Bin, "err", err)
+
 		return fmt.Errorf("parsing skill %s frontmatter: %w", tool.Bin, err)
 	}
 
@@ -245,6 +266,7 @@ func verifyGHSkill(skillPath string, tool catalog.ToolDeclaration) error {
 	resolvedSkill, err := filepath.EvalSymlinks(skillPath)
 	if err != nil {
 		slog.Warn("resolving GitHub skill directory", "path", skillPath, "err", err)
+
 		return fmt.Errorf("resolving skill directory %s: %w", skillPath, err)
 	}
 
@@ -267,12 +289,14 @@ func verifySkillReference(skillPath, reference string) error {
 	resolved, err := filepath.EvalSymlinks(filepath.Join(skillPath, filepath.FromSlash(reference)))
 	if err != nil {
 		slog.Warn("resolving GitHub skill reference", "reference", reference, "err", err)
+
 		return fmt.Errorf("resolving skill reference %s: %w", reference, err)
 	}
 
 	relative, err := filepath.Rel(skillPath, resolved)
 	if err != nil {
 		slog.Warn("checking GitHub skill reference directory", "reference", reference, "err", err)
+
 		return fmt.Errorf("checking skill reference %s: %w", reference, err)
 	}
 
@@ -291,6 +315,7 @@ func verifySkillReference(skillPath, reference string) error {
 	info, err := root.Stat(relative)
 	if err != nil {
 		slog.Warn("reading GitHub skill reference", "reference", reference, "err", err)
+
 		return fmt.Errorf("reading skill reference %s: %w", reference, err)
 	}
 

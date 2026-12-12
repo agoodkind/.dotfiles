@@ -187,20 +187,26 @@ func TestInstallUbuntuPPAsRunsExpectedCommands(t *testing.T) {
 		},
 	}
 
-	installer.installUbuntuPPAs(
-		context.Background(),
-		platform.Host{
-			GOOS:         platform.GOOSLinux,
-			Distribution: platform.DistributionUbuntu,
+	if err := installer.installUbuntuPPAs(
+		t.Context(),
+		platform.Request{
+			Host: platform.Host{
+				GOOS:         platform.GOOSLinux,
+				Distribution: platform.DistributionUbuntu,
+			},
 		},
 		&catalog.PackageConfig{
 			UbuntuPPAs: []string{"ppa:example/test"},
 		},
-		nil,
-	)
+	); err != nil {
+		t.Fatal(err)
+	}
 
 	want := []commandCall{
-		{command: "apt-get", args: []string{"install", "-y", "-qq", "software-properties-common"}},
+		{
+			command: "apt-get",
+			args:    []string{"install", "-y", "-qq", "--no-upgrade", "software-properties-common"},
+		},
 		{command: "add-apt-repository", args: []string{"-y", "ppa:example/test"}},
 		{command: "apt-get", args: []string{"update", "-qq"}},
 	}
@@ -220,20 +226,26 @@ func TestInstallUbuntuPPAsSkipsUnpublishedPPA(t *testing.T) {
 		},
 	}
 
-	installer.installUbuntuPPAs(
-		context.Background(),
-		platform.Host{
-			GOOS:         platform.GOOSLinux,
-			Distribution: platform.DistributionUbuntu,
+	if err := installer.installUbuntuPPAs(
+		t.Context(),
+		platform.Request{
+			Host: platform.Host{
+				GOOS:         platform.GOOSLinux,
+				Distribution: platform.DistributionUbuntu,
+			},
 		},
 		&catalog.PackageConfig{
 			UbuntuPPAs: []string{"ppa:has/release", "ppa:no/release"},
 		},
-		nil,
-	)
+	); err != nil {
+		t.Fatal(err)
+	}
 
 	want := []commandCall{
-		{command: "apt-get", args: []string{"install", "-y", "-qq", "software-properties-common"}},
+		{
+			command: "apt-get",
+			args:    []string{"install", "-y", "-qq", "--no-upgrade", "software-properties-common"},
+		},
 		{command: "add-apt-repository", args: []string{"-y", "ppa:has/release"}},
 		{command: "apt-get", args: []string{"update", "-qq"}},
 	}
@@ -339,7 +351,7 @@ func TestInstallDebianPackagesAddsOoklaRepoAndSpeedtest(t *testing.T) {
 	t.Parallel()
 
 	privileged := &fakePrivilegedRunner{}
-	commands := &fakeCommandRunner{}
+	commands := fakeInventory("")
 	installer := &Installer{
 		deps: Deps{
 			Commands: commands,
@@ -364,12 +376,13 @@ func TestInstallDebianPackagesAddsOoklaRepoAndSpeedtest(t *testing.T) {
 	}
 
 	if err := installer.installDebianPackages(
-		context.Background(),
-		platform.Host{
-			GOOS:         platform.GOOSLinux,
-			Distribution: platform.DistributionUbuntu,
+		t.Context(),
+		platform.Request{
+			Host: platform.Host{
+				GOOS:         platform.GOOSLinux,
+				Distribution: platform.DistributionUbuntu,
+			},
 		},
-		nil,
 	); err != nil {
 		t.Fatalf("installDebianPackages() returned error: %v", err)
 	}
@@ -414,7 +427,7 @@ func TestInstallDebianPackagesSkipsSpeedtestWhenRepoUnpublished(t *testing.T) {
 	privileged := &fakePrivilegedRunner{}
 	installer := &Installer{
 		deps: Deps{
-			Commands: &fakeCommandRunner{},
+			Commands: fakeInventory(""),
 			Lookup:   fakeCommandLookup{commands: map[string]bool{"apt-get": true}},
 			Catalog: fakeCatalogProvider{
 				packageConfig: &catalog.PackageConfig{
@@ -437,12 +450,13 @@ func TestInstallDebianPackagesSkipsSpeedtestWhenRepoUnpublished(t *testing.T) {
 	}
 
 	if err := installer.installDebianPackages(
-		context.Background(),
-		platform.Host{
-			GOOS:         platform.GOOSLinux,
-			Distribution: platform.DistributionUbuntu,
+		t.Context(),
+		platform.Request{
+			Host: platform.Host{
+				GOOS:         platform.GOOSLinux,
+				Distribution: platform.DistributionUbuntu,
+			},
 		},
-		nil,
 	); err != nil {
 		t.Fatalf("installDebianPackages() returned error: %v", err)
 	}
@@ -514,8 +528,7 @@ func debianAptGetInstallArgs(calls []commandCall) []string {
 			continue
 		}
 
-		if len(call.args) >= 4 && call.args[1] == "-y" && call.args[2] == "-qq" &&
-			call.args[3] == "gnupg" {
+		if containsString(call.args, "gnupg") {
 			continue
 		}
 
@@ -523,6 +536,181 @@ func debianAptGetInstallArgs(calls []commandCall) []string {
 	}
 
 	return nil
+}
+
+func fakeInventory(inventory string) *fakeCommandRunner {
+	return &fakeCommandRunner{
+		outputs: map[string]fakeCommandOutput{
+			debianCommandKey("dpkg-query", "-W", dpkgInventoryFormat): {value: inventory},
+		},
+	}
+}
+
+func newAptInstaller(inventory string) (*Installer, *fakePrivilegedRunner) {
+	privileged := &fakePrivilegedRunner{}
+	installer := &Installer{
+		deps: Deps{
+			Commands: fakeInventory(inventory),
+			Lookup:   fakeCommandLookup{commands: map[string]bool{"apt-get": true}},
+			Catalog: fakeCatalogProvider{
+				packageConfig: &catalog.PackageConfig{
+					CommonPackages: []string{"openssh"},
+					AptSpecific:    []string{"openssh-server"},
+				},
+			},
+			Privileged: privileged,
+		},
+	}
+
+	return installer, privileged
+}
+
+func TestStandardSyncInstallsOnlyMissingAptPackages(t *testing.T) {
+	t.Parallel()
+	installer, privileged := newAptInstaller(
+		"openssh-client\tinstalled\nopenssh-server\tconfig-files\n",
+	)
+	request := platform.Request{
+		Host: platform.Host{GOOS: platform.GOOSLinux, Distribution: platform.DistributionUbuntu},
+	}
+	if err := installer.installDebianPackages(t.Context(), request); err != nil {
+		t.Fatal(err)
+	}
+
+	installer.deps.Commands = fakeInventory(
+		"openssh-client\tinstalled\nopenssh-server\tinstalled\n",
+	)
+	if err := installer.installDebianPackages(t.Context(), request); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []commandCall{
+		{command: "apt-get", args: []string{"update", "-qq"}},
+		{
+			command: "apt-get",
+			args:    []string{"install", "-y", "-qq", "--no-upgrade", "openssh-server"},
+		},
+	}
+	if !reflect.DeepEqual(privileged.calls, want) {
+		t.Fatalf("consecutive standard syncs ran %#v, want %#v", privileged.calls, want)
+	}
+}
+
+func TestExtensiveSyncUpgradesOnlyUbuntu(t *testing.T) {
+	t.Parallel()
+
+	for _, distro := range []string{platform.DistributionDebian, platform.DistributionUbuntu} {
+		t.Run(
+			distro,
+			func(t *testing.T) {
+				t.Parallel()
+				installer, privileged := newAptInstaller(
+					"openssh-client\tinstalled\nopenssh-server\tinstalled\n",
+				)
+				request := platform.Request{
+					Extensive: true,
+					Host:      platform.Host{GOOS: platform.GOOSLinux, Distribution: distro},
+				}
+				if err := installer.installDebianPackages(t.Context(), request); err != nil {
+					t.Fatal(err)
+				}
+
+				var want []commandCall
+				if distro == platform.DistributionUbuntu {
+					want = []commandCall{
+						{command: "apt-get", args: []string{"update", "-qq"}},
+						{
+							command: "env",
+							args: []string{
+								"DEBIAN_FRONTEND=noninteractive",
+								"apt-get",
+								"-y",
+								"-o",
+								"Dpkg::Options::=--force-confdef",
+								"-o",
+								"Dpkg::Options::=--force-confold",
+								"dist-upgrade",
+							},
+						},
+						{command: "apt-get", args: []string{"-y", "autoremove"}},
+					}
+				}
+
+				if !reflect.DeepEqual(privileged.calls, want) {
+					t.Fatalf("extensive sync ran %#v, want %#v", privileged.calls, want)
+				}
+			},
+		)
+	}
+}
+
+func TestFailedAptRefreshStillChecksSnapsUnlessStrict(t *testing.T) {
+	t.Parallel()
+
+	for _, strict := range []bool{false, true} {
+		installer, privileged := newAptInstaller("")
+		installer.deps.Lookup = fakeCommandLookup{
+			commands: map[string]bool{"apt-get": true, "snap": true},
+		}
+		installer.deps.Catalog.PackageConfig().SnapPackages = []string{"neovim"}
+		commands := fakeInventory("")
+		installer.deps.Commands = commands
+		failure := errors.New("apt refresh failed")
+		privileged.errs = map[string]error{debianCommandKey("apt-get", "update", "-qq"): failure}
+
+		err := installer.installDebianPackages(
+			t.Context(),
+			platform.Request{
+				StrictMode: strict,
+				Extensive:  true,
+				Host: platform.Host{
+					GOOS:         platform.GOOSLinux,
+					Distribution: platform.DistributionUbuntu,
+				},
+			},
+		)
+		if !errors.Is(err, failure) || len(privileged.calls) != 1 {
+			t.Fatalf("strict=%v: got %v from %#v", strict, err, privileged.calls)
+		}
+
+		checkedSnap := debianContainsCommand(commands.runCalls, "snap", []string{"list", "nvim"})
+		if checkedSnap == strict {
+			t.Fatalf("strict=%v: checked snap=%v", strict, checkedSnap)
+		}
+	}
+}
+
+func TestFailedUbuntuUpgradeDoesNotAutoremove(t *testing.T) {
+	t.Parallel()
+	installer, privileged := newAptInstaller(
+		"openssh-client\tinstalled\nopenssh-server\tinstalled\n",
+	)
+	upgradeErr := errors.New("upgrade failed")
+	privileged.errs = map[string]error{
+		debianCommandKey(
+			"env",
+			"DEBIAN_FRONTEND=noninteractive",
+			"apt-get",
+			"-y",
+			"-o",
+			"Dpkg::Options::=--force-confdef",
+			"-o",
+			"Dpkg::Options::=--force-confold",
+			"dist-upgrade",
+		): upgradeErr,
+	}
+	request := platform.Request{
+		Extensive: true,
+		Host: platform.Host{
+			GOOS:         platform.GOOSLinux,
+			Distribution: platform.DistributionUbuntu,
+		},
+	}
+	err := installer.installDebianPackages(t.Context(), request)
+	if !errors.Is(err, upgradeErr) ||
+		debianContainsCommand(privileged.calls, "apt-get", []string{"-y", "autoremove"}) {
+		t.Fatalf("got %v from %#v", err, privileged.calls)
+	}
 }
 
 func containsString(values []string, want string) bool {

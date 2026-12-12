@@ -3,11 +3,15 @@ package macos
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"goodkind.io/.dotfiles/internal/catalog"
@@ -21,6 +25,12 @@ import (
 	"goodkind.io/.dotfiles/internal/util"
 )
 
+var (
+	errMissingHomebrew      = errors.New("install Homebrew before syncing macOS packages")
+	errMissingPackageConfig = errors.New("load the package catalog before syncing macOS packages")
+	errMissingCaskPin       = errors.New("brew did not pin the cask")
+)
+
 type commandRunner interface {
 	RunWithLogger(
 		ctx context.Context,
@@ -29,6 +39,7 @@ type commandRunner interface {
 		args ...string,
 	) error
 	CommandSucceeds(ctx context.Context, command string, args ...string) bool
+	Output(ctx context.Context, command string, args ...string) (string, error)
 }
 
 type commandLookup interface {
@@ -55,6 +66,7 @@ type environment interface {
 }
 
 type catalogProvider interface {
+	MacConfig() *catalog.MacConfig
 	MacPatchConfig() *catalog.MacPatchConfig
 	PackageConfig() *catalog.PackageConfig
 }
@@ -121,7 +133,9 @@ func (installer *Installer) Supports(host platform.Host) bool {
 
 // Install applies macOS-specific sync setup.
 func (installer *Installer) Install(ctx context.Context, request platform.Request) error {
-	_ = request.UseDefaults
+	if request.SkipNetwork {
+		return nil
+	}
 
 	installer.toolchain.EnsureBootstrapPathEntries()
 	common.InfoContext(ctx, request.Logger, "  running macOS bootstrap")
@@ -145,28 +159,25 @@ func (installer *Installer) Install(ctx context.Context, request platform.Reques
 		return err
 	}
 
-	if err := installer.runMacDefaults(ctx, request.Logger); err != nil {
-		return err
+	var failures error
+
+	for _, install := range []func() error{
+		func() error { return installer.runMacDefaults(ctx, request.Logger) },
+		func() error { return installer.installMacPackages(ctx, request) },
+		func() error { return installer.toolchain.InstallRustupIfNeeded(ctx, request.Logger) },
+		func() error { return installer.installTouchIDHelper(ctx, request.Logger) },
+		func() error { return installer.ensureMacPatchIfNeeded(ctx, request.Logger) },
+	} {
+		if err := install(); err != nil {
+			if request.StrictMode {
+				return err
+			}
+
+			failures = errors.Join(failures, err)
+		}
 	}
 
-	if installer.deps.Lookup.HasCommand("brew") {
-		_ = installer.deps.Commands.RunWithLogger(ctx, request.Logger, "brew", "cleanup")
-	}
-
-	if err := installer.installMacPackages(ctx, request.StrictMode, request.Logger); err != nil {
-		return err
-	}
-
-	if err := installer.toolchain.InstallRustupIfNeeded(ctx, request.Logger); err != nil {
-		slog.WarnContext(ctx, "platform/macos: install rustup", "err", err)
-		return fmt.Errorf("install rustup: %w", err)
-	}
-
-	if err := installer.installTouchIDHelper(ctx, request.Logger); err != nil {
-		return err
-	}
-
-	return installer.ensureMacPatchIfNeeded(ctx, request.Logger)
+	return failures
 }
 
 func (installer *Installer) ensureHomebrewInstalled(
@@ -197,79 +208,211 @@ func (installer *Installer) ensureHomebrewInstalled(
 	return nil
 }
 
+const (
+	defaultsCommand = "defaults"
+	boolFlag        = "-bool"
+	stringFlag      = "-string"
+	enabled         = "true"
+	finderService   = "Finder"
+	finderDomain    = "com.apple.finder"
+	dockDomain      = "com.apple.dock"
+	desktopDomain   = "com.apple.desktopservices"
+)
+
+type preference struct {
+	domain  string
+	key     string
+	flag    string
+	value   string
+	service string
+}
+
 func (installer *Installer) runMacDefaults(ctx context.Context, logger *telemetry.Logger) error {
-	commands := [][]string{
-		{"defaults", "write", "com.apple.finder", "AppleShowAllFiles", "-bool", "true"},
-		{"defaults", "write", "com.apple.finder", "ShowPathbar", "-bool", "true"},
-		{"defaults", "write", "com.apple.finder", "ShowStatusBar", "-bool", "true"},
-		{"defaults", "write", "NSGlobalDomain", "AppleShowAllExtensions", "-bool", "true"},
-		{
-			"defaults",
-			"write",
-			"com.apple.desktopservices",
-			"DSDontWriteNetworkStores",
-			"-bool",
-			"true",
-		},
-		{"defaults", "write", "com.apple.desktopservices", "DSDontWriteUSBStores", "-bool", "true"},
-		{"defaults", "write", "com.apple.dock", "mouse-over-hilite-stack", "-bool", "true"},
-		{"defaults", "write", "com.apple.dock", "mineffect", "-string", "suck"},
+	settings := []preference{
+		{finderDomain, "AppleShowAllFiles", boolFlag, enabled, finderService},
+		{finderDomain, "ShowPathbar", boolFlag, enabled, finderService},
+		{finderDomain, "ShowStatusBar", boolFlag, enabled, finderService},
+		{"NSGlobalDomain", "AppleShowAllExtensions", boolFlag, enabled, finderService},
+		{desktopDomain, "DSDontWriteNetworkStores", boolFlag, enabled, finderService},
+		{desktopDomain, "DSDontWriteUSBStores", boolFlag, enabled, finderService},
+		{dockDomain, "mouse-over-hilite-stack", boolFlag, enabled, "Dock"},
+		{dockDomain, "mineffect", stringFlag, "suck", "Dock"},
+		{"com.google.Chrome", "BuiltInDnsClientEnabled", boolFlag, "false", ""},
 	}
 
-	for _, args := range commands {
+	if path := installer.deps.Catalog.MacConfig().ScreenshotDir; path != "" {
+		dir := os.Expand(path, installer.deps.Env.Getenv)
+		if !installer.deps.Files.PathExists(dir) {
+			if err := installer.deps.Files.MkdirAll(filepath.Clean(dir), 0o755); err != nil {
+				slog.WarnContext(ctx, "creating screenshot directory", "err", err)
+
+				return fmt.Errorf("create screenshot directory: %w", err)
+			}
+		}
+
+		settings = append(
+			settings,
+			preference{
+				"com.apple.screencapture",
+				"location",
+				stringFlag,
+				dir,
+				"SystemUIServer",
+			},
+		)
+	}
+
+	restart := make(map[string]bool)
+
+	for _, setting := range settings {
+		matches, err := installer.preferenceMatches(ctx, setting)
+		if err != nil {
+			return err
+		}
+
+		if matches {
+			continue
+		}
+
 		if err := installer.deps.Commands.RunWithLogger(
 			ctx,
 			logger,
-			args[0],
-			args[1:]...,
+			defaultsCommand,
+			"write",
+			setting.domain,
+			setting.key,
+			setting.flag,
+			setting.value,
 		); err != nil {
-			slog.WarnContext(ctx, "running defaults", "err", err)
-			return fmt.Errorf("running defaults: %w", err)
+			slog.WarnContext(ctx, "writing macOS preference", "key", setting.key, "err", err)
+
+			return fmt.Errorf("write %s %s: %w", setting.domain, setting.key, err)
+		}
+
+		if setting.service != "" {
+			restart[setting.service] = true
 		}
 	}
 
-	screenshotDir := catalog.DefaultMacConfig().ScreenshotDir
-	if screenshotDir != "" {
-		shotDir := os.Expand(
-			screenshotDir,
-			func(key string) string {
-				return installer.deps.Env.Getenv(key)
-			},
-		)
-		if err := installer.deps.Files.MkdirAll(filepath.Clean(shotDir), 0o755); err == nil {
-			_ = installer.deps.Commands.RunWithLogger(
-				ctx,
-				logger,
-				"defaults",
-				"write",
-				"com.apple.screencapture",
-				"location",
-				shotDir,
-			)
+	for _, service := range slices.Sorted(maps.Keys(restart)) {
+		if err := installer.deps.Commands.RunWithLogger(
+			ctx,
+			logger,
+			"killall",
+			service,
+		); err != nil {
+			slog.WarnContext(ctx, "refreshing macOS service", "service", service, "err", err)
 		}
 	}
-
-	_ = installer.deps.Commands.RunWithLogger(
-		ctx,
-		logger,
-		"defaults",
-		"write",
-		"com.google.Chrome",
-		"BuiltInDnsClientEnabled",
-		"-bool",
-		"false",
-	)
-	_ = installer.deps.Commands.RunWithLogger(ctx, logger, "killall", "Finder")
-	_ = installer.deps.Commands.RunWithLogger(ctx, logger, "killall", "Dock")
-	_ = installer.deps.Commands.RunWithLogger(ctx, logger, "killall", "SystemUIServer")
 
 	return nil
+}
+
+func missingPreference(err error) bool {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		return false
+	}
+
+	detail := string(exit.Stderr)
+
+	return strings.Contains(detail, "does not exist") ||
+		strings.Contains(detail, "Could not find key") ||
+		strings.Contains(detail, "not found")
+}
+
+func (installer *Installer) preferenceMatches(
+	ctx context.Context,
+	setting preference,
+) (bool, error) {
+	kind, err := installer.deps.Commands.Output(
+		ctx,
+		defaultsCommand,
+		"read-type",
+		setting.domain,
+		setting.key,
+	)
+	if err != nil {
+		if missingPreference(err) {
+			return false, nil
+		}
+
+		slog.WarnContext(ctx, "reading macOS preference type", "key", setting.key, "err", err)
+
+		return false, fmt.Errorf("read type of %s %s: %w", setting.domain, setting.key, err)
+	}
+
+	wantType := "Type is string"
+	if setting.flag == boolFlag {
+		wantType = "Type is boolean"
+	}
+
+	if strings.TrimSpace(kind) != wantType {
+		return false, nil
+	}
+
+	output, err := installer.deps.Commands.Output(
+		ctx,
+		defaultsCommand,
+		"read",
+		setting.domain,
+		setting.key,
+	)
+	if err != nil {
+		slog.WarnContext(ctx, "reading macOS preference", "key", setting.key, "err", err)
+
+		return false, fmt.Errorf("read %s %s: %w", setting.domain, setting.key, err)
+	}
+
+	if setting.flag == boolFlag {
+		value, parseErr := strconv.ParseBool(strings.TrimSpace(output))
+
+		return parseErr == nil && strconv.FormatBool(value) == setting.value, nil
+	}
+
+	return strings.TrimSuffix(output, "\n") == setting.value, nil
+}
+
+func (installer *Installer) touchIDConfigured() (bool, error) {
+	const minFields = 3
+
+	for _, path := range []string{"/etc/pam.d/sudo_local", "/etc/pam.d/sudo"} {
+		content, err := installer.deps.Files.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+
+		if err != nil {
+			slog.Warn("checking sudo authentication configuration", "path", path, "err", err)
+
+			return false, fmt.Errorf("read sudo authentication rules in %s: %w", path, err)
+		}
+
+		for line := range strings.SplitSeq(string(content), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) >= minFields && fields[0] == "auth" &&
+				filepath.Base(fields[2]) == "pam_tid.so" {
+				return true, nil
+			}
+		}
+	}
+
+	return false, nil
 }
 
 func (installer *Installer) installTouchIDHelper(
 	ctx context.Context,
 	logger *telemetry.Logger,
 ) error {
+	configured, err := installer.touchIDConfigured()
+	if err != nil {
+		return err
+	}
+
+	if configured {
+		return nil
+	}
+
 	slog.InfoContext(ctx, "platform/macos: installTouchIDHelper")
 	scriptPath, err := installer.deps.Download.DownloadToTempFile(
 		ctx,
@@ -380,100 +523,188 @@ func (installer *Installer) ensureMacPatchIfNeeded(
 
 func (installer *Installer) installMacPackages(
 	ctx context.Context,
-	strictMode bool,
-	logger *telemetry.Logger,
+	request platform.Request,
 ) error {
 	if !installer.deps.Lookup.HasCommand("brew") {
-		return nil
+		return errMissingHomebrew
 	}
 
 	cfg := installer.deps.Catalog.PackageConfig()
 	if cfg == nil {
-		return nil
+		return errMissingPackageConfig
 	}
 
-	if err := installer.deps.Commands.RunWithLogger(
-		ctx,
-		logger,
-		"brew",
-		"update",
-		"--quiet",
-	); err != nil {
-		common.WarnContext(ctx, logger, "  brew update failed, continuing")
-		if strictMode {
-			slog.WarnContext(ctx, "running brew update", "err", err)
-			return fmt.Errorf("running brew update: %w", err)
+	var failures error
+	if request.Extensive {
+		if err := installer.brew(ctx, request.Logger, "update", "--quiet"); err != nil {
+			if request.StrictMode {
+				return err
+			}
+
+			failures = err
 		}
 	}
 
-	installer.trustMacTapPackages(ctx, cfg)
-	if err := installer.uninstallConflictingSpeedtestFormulae(
-		ctx,
-		cfg,
-		strictMode,
-		logger,
-	); err != nil {
-		return err
+	for _, step := range []func(context.Context, *catalog.PackageConfig, platform.Request) error{
+		installer.trustMacTapPackages,
+		installer.uninstallConflictingSpeedtestFormulae,
+		installer.installMacFormulae,
+		installer.installMacCasks,
+	} {
+		if err := step(ctx, cfg, request); err != nil {
+			if request.StrictMode {
+				return err
+			}
+
+			failures = errors.Join(failures, err)
+		}
 	}
 
-	if err := installer.installMacFormulae(ctx, cfg, strictMode, logger); err != nil {
-		return err
+	pinErr := installer.pinInstalledCasks(ctx, cfg.BrewPinnedCasks, request.Logger)
+	if pinErr != nil {
+		slog.WarnContext(ctx, "verifying Homebrew cask pins", "err", pinErr)
+		if request.StrictMode {
+			return pinErr
+		}
+
+		failures = errors.Join(failures, pinErr)
 	}
 
-	if err := installer.installMacCasks(ctx, cfg, strictMode, logger); err != nil {
-		return err
+	if !request.Extensive {
+		return failures
 	}
 
-	return installer.upgradeMacPackages(ctx, strictMode, logger)
+	if err := installer.brew(ctx, request.Logger, "upgrade", "--formula"); err != nil {
+		if request.StrictMode {
+			return err
+		}
+
+		failures = errors.Join(failures, err)
+	}
+
+	if pinErr != nil {
+		slog.WarnContext(ctx, "skipping cask upgrades", "err", pinErr)
+
+		return fmt.Errorf("skipping cask upgrades: %w", failures)
+	}
+
+	if err := installer.brew(ctx, request.Logger, "upgrade", "--cask", "--greedy"); err != nil {
+		failures = errors.Join(failures, err)
+	}
+
+	return failures
+}
+
+func (installer *Installer) brew(
+	ctx context.Context,
+	logger *telemetry.Logger,
+	args ...string,
+) error {
+	if err := installer.deps.Commands.RunWithLogger(ctx, logger, "brew", args...); err != nil {
+		slog.WarnContext(ctx, "running brew", "args", args, "err", err)
+
+		return fmt.Errorf("running brew %s: %w", strings.Join(args, " "), err)
+	}
+
+	return nil
+}
+
+func (installer *Installer) pinInstalledCasks(
+	ctx context.Context,
+	casks []string,
+	logger *telemetry.Logger,
+) error {
+	if len(casks) == 0 {
+		return nil
+	}
+
+	installed, err := installer.deps.Commands.Output(ctx, "brew", "list", "--cask")
+	if err != nil {
+		slog.WarnContext(ctx, "reading installed Homebrew casks before pinning", "err", err)
+
+		return fmt.Errorf("list installed Homebrew casks: %w", err)
+	}
+
+	pins, err := installer.deps.Commands.Output(ctx, "brew", "list", "--cask", "--pinned")
+	if err != nil {
+		slog.WarnContext(ctx, "reading pinned Homebrew casks", "err", err)
+
+		return fmt.Errorf("list pinned Homebrew casks: %w", err)
+	}
+
+	for _, cask := range casks {
+		token := filepath.Base(cask)
+		if !slices.Contains(strings.Fields(installed), token) ||
+			slices.Contains(strings.Fields(pins), token) {
+			continue
+		}
+
+		if err := installer.brew(ctx, logger, "pin", "--cask", cask); err != nil {
+			return err
+		}
+
+		pins, err = installer.deps.Commands.Output(ctx, "brew", "list", "--cask", "--pinned")
+		if err != nil {
+			slog.WarnContext(ctx, "verifying Homebrew cask pin", "cask", cask, "err", err)
+
+			return fmt.Errorf("verify Homebrew pin for %s: %w", cask, err)
+		}
+
+		if !slices.Contains(strings.Fields(pins), token) {
+			slog.WarnContext(ctx, "missing Homebrew cask pin", "cask", cask)
+
+			return fmt.Errorf("%w: %s", errMissingCaskPin, cask)
+		}
+	}
+
+	return nil
 }
 
 const (
+	brewTrustCommand              = "trust"
 	officialOoklaSpeedtestFormula = "teamookla/speedtest/speedtest"
 	homebrewSpeedtestGoFormula    = "speedtest-go"
 	homebrewSpeedtestCLIFormula   = "speedtest-cli"
 )
 
-// BrewTrustRunner reports whether a brew command exits zero.
-type BrewTrustRunner interface {
-	CommandSucceeds(ctx context.Context, command string, args ...string) bool
-}
-
-func (installer *Installer) trustMacTapPackages(ctx context.Context, cfg *catalog.PackageConfig) {
-	TrustCatalogTaps(ctx, installer.deps.Commands, cfg)
-}
-
-// TrustCatalogTaps trusts unique third-party taps and tap-qualified formulae and casks.
-func TrustCatalogTaps(ctx context.Context, commands BrewTrustRunner, cfg *catalog.PackageConfig) {
-	if commands == nil || cfg == nil {
-		return
+func (installer *Installer) trustMacTapPackages(
+	ctx context.Context,
+	cfg *catalog.PackageConfig,
+	request platform.Request,
+) error {
+	if !installer.deps.Commands.CommandSucceeds(ctx, "brew", brewTrustCommand, "--help") {
+		return nil
 	}
 
-	if !commands.CommandSucceeds(ctx, "brew", "trust", "--help") {
-		return
-	}
+	formulae := tapQualifiedNames(slices.Concat(cfg.CommonPackages, cfg.BrewSpecific))
+	casks := tapQualifiedNames(slices.Collect(maps.Keys(cfg.BrewCasks)))
+	var commands [][]string
 
-	formulae := tapQualifiedNames(
-		append(append([]string{}, cfg.CommonPackages...), cfg.BrewSpecific...),
-	)
-
-	caskNames := make([]string, 0, len(cfg.BrewCasks))
-	for cask := range cfg.BrewCasks {
-		caskNames = append(caskNames, cask)
-	}
-
-	casks := tapQualifiedNames(caskNames)
-
-	for _, tap := range tapRepositoryNames(append(append([]string{}, formulae...), casks...)) {
-		commands.CommandSucceeds(ctx, "brew", "trust", tap)
+	for _, tap := range tapRepositoryNames(slices.Concat(formulae, casks)) {
+		commands = append(commands, []string{brewTrustCommand, tap})
 	}
 
 	for _, name := range formulae {
-		commands.CommandSucceeds(ctx, "brew", "trust", "--formula", name)
+		commands = append(commands, []string{brewTrustCommand, "--formula", name})
 	}
 
 	for _, name := range casks {
-		commands.CommandSucceeds(ctx, "brew", "trust", "--cask", name)
+		commands = append(commands, []string{brewTrustCommand, "--cask", name})
 	}
+
+	var failures error
+
+	for _, args := range commands {
+		if err := installer.brew(ctx, request.Logger, args...); err != nil {
+			if request.StrictMode {
+				return err
+			}
+
+			failures = errors.Join(failures, err)
+		}
+	}
+
+	return failures
 }
 
 func tapQualifiedNames(names []string) []string {
@@ -538,151 +769,97 @@ func catalogIncludesFormula(cfg *catalog.PackageConfig, formula string) bool {
 func (installer *Installer) uninstallConflictingSpeedtestFormulae(
 	ctx context.Context,
 	cfg *catalog.PackageConfig,
-	strictMode bool,
-	logger *telemetry.Logger,
+	request platform.Request,
 ) error {
 	if !catalogIncludesFormula(cfg, officialOoklaSpeedtestFormula) {
 		return nil
 	}
+
+	var failures error
 
 	for _, name := range []string{homebrewSpeedtestGoFormula, homebrewSpeedtestCLIFormula} {
 		if !installer.brewFormulaInstalled(ctx, name) {
 			continue
 		}
 
-		if err := installer.deps.Commands.RunWithLogger(
-			ctx,
-			logger,
-			"brew",
-			"uninstall",
-			"--formula",
-			name,
-		); err != nil {
-			common.WarnContextf(ctx, logger, "  failed to uninstall %s", name)
-			if strictMode {
-				slog.WarnContext(ctx, "running brew uninstall", "formula", name, "err", err)
-				return fmt.Errorf("running brew uninstall %s: %w", name, err)
+		if err := installer.brew(ctx, request.Logger, "uninstall", "--formula", name); err != nil {
+			if request.StrictMode {
+				return err
 			}
+
+			failures = errors.Join(failures, err)
 		}
 	}
 
-	return nil
-}
-
-func (installer *Installer) upgradeMacPackages(
-	ctx context.Context,
-	strictMode bool,
-	logger *telemetry.Logger,
-) error {
-	if err := installer.deps.Commands.RunWithLogger(ctx, logger, "brew", "upgrade"); err != nil {
-		common.WarnContext(ctx, logger, "  brew upgrade failed, continuing")
-		if strictMode {
-			slog.WarnContext(ctx, "running brew upgrade", "err", err)
-			return fmt.Errorf("running brew upgrade: %w", err)
-		}
-	}
-
-	if err := installer.deps.Commands.RunWithLogger(
-		ctx,
-		logger,
-		"brew",
-		"upgrade",
-		"--cask",
-		"--greedy",
-	); err != nil {
-		common.WarnContext(ctx, logger, "  brew cask upgrade failed, continuing")
-		if strictMode {
-			slog.WarnContext(ctx, "running brew cask upgrade", "err", err)
-			return fmt.Errorf("running brew cask upgrade: %w", err)
-		}
-	}
-
-	return nil
+	return failures
 }
 
 func (installer *Installer) installMacFormulae(
 	ctx context.Context,
 	cfg *catalog.PackageConfig,
-	strictMode bool,
-	logger *telemetry.Logger,
+	request platform.Request,
 ) error {
-	formulae := make(map[string]struct{})
+	seen := make(map[string]bool)
+	args := []string{"install"}
 
-	formulaList := make([]string, 0, len(cfg.CommonPackages)+len(cfg.BrewSpecific))
-	for _, item := range append(cfg.CommonPackages, cfg.BrewSpecific...) {
+	for _, item := range slices.Concat(cfg.CommonPackages, cfg.BrewSpecific) {
 		name := brewPackageName(item)
-		if name == "" {
+		if name == "" || seen[name] {
 			continue
 		}
 
-		if installer.brewFormulaInstalled(ctx, name) {
-			continue
+		seen[name] = true
+		if !installer.brewFormulaInstalled(ctx, name) {
+			args = append(args, name)
 		}
-
-		if _, ok := formulae[name]; ok {
-			continue
-		}
-
-		formulae[name] = struct{}{}
-		formulaList = append(formulaList, name)
 	}
 
-	if len(formulaList) == 0 {
+	if len(args) == 1 {
 		return nil
 	}
 
-	args := append([]string{"install"}, formulaList...)
-	if err := installer.deps.Commands.RunWithLogger(ctx, logger, "brew", args...); err != nil {
-		common.WarnContext(ctx, logger, "  brew formula install returned an error")
-		if strictMode {
-			slog.WarnContext(ctx, "running brew install", "err", err)
-			return fmt.Errorf("running brew install: %w", err)
-		}
-	}
-
-	return nil
+	return installer.brew(ctx, request.Logger, args...)
 }
 
 func (installer *Installer) installMacCasks(
 	ctx context.Context,
 	cfg *catalog.PackageConfig,
-	strictMode bool,
-	logger *telemetry.Logger,
+	request platform.Request,
 ) error {
-	for cask, app := range cfg.BrewCasks {
-		if !installer.macCaskNeedsInstall(ctx, cask, app) {
+	if len(cfg.BrewCasks) == 0 {
+		return nil
+	}
+
+	output, err := installer.deps.Commands.Output(ctx, "brew", "list", "--cask")
+	if err != nil {
+		slog.WarnContext(ctx, "reading installed Homebrew casks before installation", "err", err)
+
+		return fmt.Errorf("list installed Homebrew casks: %w", err)
+	}
+
+	installed := strings.Fields(output)
+	var failures error
+
+	for _, cask := range slices.Sorted(maps.Keys(cfg.BrewCasks)) {
+		if slices.Contains(installed, filepath.Base(cask)) {
 			continue
 		}
 
-		if err := installer.deps.Commands.RunWithLogger(
-			ctx,
-			logger,
-			"brew",
-			"install",
-			"--cask",
-			cask,
-		); err != nil {
-			common.WarnContextf(ctx, logger, "  failed to install cask %s", cask)
-			if strictMode {
-				slog.WarnContext(ctx, "running brew cask install", "cask", cask, "err", err)
-				return fmt.Errorf("running brew cask install %s: %w", cask, err)
+		app := cfg.BrewCasks[cask]
+		if app != "" && installer.macCaskAppExists(app, installer.deps.Env.Getenv("HOME")) {
+			continue
+		}
+
+		if err := installer.brew(ctx, request.Logger, "install", "--cask", cask); err != nil {
+			if request.StrictMode {
+				return err
 			}
+
+			failures = errors.Join(failures, err)
 		}
 	}
 
-	return nil
-}
-
-func (installer *Installer) macCaskNeedsInstall(ctx context.Context, cask string, app string) bool {
-	if installer.brewCaskInstalled(ctx, cask) {
-		return false
-	}
-
-	if app == "" {
-		return true
-	}
-
-	return !installer.macCaskAppExists(app, installer.deps.Env.Getenv("HOME"))
+	return failures
 }
 
 func (installer *Installer) macCaskAppExists(app string, home string) bool {
@@ -717,10 +894,6 @@ func (installer *Installer) brewFormulaInstalled(ctx context.Context, formula st
 	return installer.deps.Commands.CommandSucceeds(ctx, "brew", "list", "--formula", formula)
 }
 
-func (installer *Installer) brewCaskInstalled(ctx context.Context, cask string) bool {
-	return installer.deps.Commands.CommandSucceeds(ctx, "brew", "list", "--cask", cask)
-}
-
 func brewPackageName(packageName string) string {
 	if packageName == "tshark" {
 		return "wireshark"
@@ -737,12 +910,33 @@ func (realDeps) RunWithLogger(
 	command string,
 	args ...string,
 ) error {
-	if err := cmdexec.RunWithLogger(ctx, logger, command, args...); err != nil {
+	var env []string
+	if command == "brew" {
+		env = append(
+			os.Environ(),
+			"HOMEBREW_NO_AUTO_UPDATE=1",
+			"HOMEBREW_NO_INSTALL_UPGRADE=1",
+			"HOMEBREW_NO_INSTALL_CLEANUP=1",
+		)
+	}
+
+	if err := cmdexec.RunWithLoggerAndEnv(ctx, logger, env, command, args...); err != nil {
 		slog.WarnContext(ctx, "platform/macos: run command", "command", command, "err", err)
 		return fmt.Errorf("run %s: %w", command, err)
 	}
 
 	return nil
+}
+
+func (realDeps) Output(ctx context.Context, command string, args ...string) (string, error) {
+	output, err := cmdexec.Output(ctx, command, args...)
+	if err != nil {
+		slog.WarnContext(ctx, "reading command output", "command", command, "err", err)
+
+		return output, fmt.Errorf("read output from %s: %w", command, err)
+	}
+
+	return output, nil
 }
 
 func (realDeps) CommandSucceeds(ctx context.Context, command string, args ...string) bool {
@@ -808,6 +1002,10 @@ func (realDeps) Getenv(key string) string {
 
 func (realDeps) PackageConfig() *catalog.PackageConfig {
 	return catalog.DefaultPackageConfig()
+}
+
+func (realDeps) MacConfig() *catalog.MacConfig {
+	return catalog.DefaultMacConfig()
 }
 
 func (realDeps) MacPatchConfig() *catalog.MacPatchConfig {

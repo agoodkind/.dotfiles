@@ -26,6 +26,7 @@ func TestGitHubInstallersIntegration(t *testing.T) {
 
 	if os.Getenv("DOTFILES_GH_INTEGRATION_STAGE") != "" {
 		runGitHubInstallerIntegrationStage(t)
+
 		return
 	}
 
@@ -222,7 +223,7 @@ func runGitHubInstallerIntegrationStage(t *testing.T) {
 	})
 	repository := os.Getenv("DOTFILES_GH_INTEGRATION_REPOSITORY")
 	if os.Getenv("DOTFILES_GH_INTEGRATION_STAGE") == "destination" {
-		err := tools.InstallCustomTools(ctx, repository, true, logger)
+		err := tools.InstallCustomTools(ctx, repository, true, false, logger)
 		if err == nil {
 			t.Fatal("The installer accepted a destination outside HOME.")
 		}
@@ -240,9 +241,9 @@ func runGitHubInstallerIntegrationStage(t *testing.T) {
 	}
 
 	if os.Getenv("DOTFILES_GH_INTEGRATION_STAGE") == "linked" {
-		err := tools.InstallCustomTools(ctx, repository, false, logger)
-		if err != nil {
-			t.Fatalf("Non-strict installation returned an error instead of a warning: %v", err)
+		err := tools.InstallCustomTools(ctx, repository, false, false, logger)
+		if err == nil {
+			t.Fatal("Non-strict installation accepted a symlinked skill directory.")
 		}
 
 		logContent, readErr := os.ReadFile(filepath.Join(os.Getenv("HOME"), "installer.log"))
@@ -258,7 +259,7 @@ func runGitHubInstallerIntegrationStage(t *testing.T) {
 	}
 
 	if os.Getenv("DOTFILES_GH_INTEGRATION_STAGE") == "escape" {
-		err := tools.InstallCustomTools(ctx, repository, true, logger)
+		err := tools.InstallCustomTools(ctx, repository, true, false, logger)
 		if err == nil {
 			t.Fatal("The installer accepted a reference outside the skill directory.")
 		}
@@ -276,12 +277,13 @@ func runGitHubInstallerIntegrationStage(t *testing.T) {
 	}
 
 	if os.Getenv("DOTFILES_GH_INTEGRATION_STAGE") == "conflict" {
-		err := tools.InstallCustomTools(ctx, repository, true, logger)
+		err := tools.InstallCustomTools(ctx, repository, false, false, logger)
 		if err == nil {
 			t.Fatal("The installer accepted an extension and skill from a different source.")
 		}
 
-		if !strings.Contains(err.Error(), "failures: gh-stack, gh-stack-skill") {
+		if !strings.Contains(err.Error(), "gh-stack:") ||
+			!strings.Contains(err.Error(), "gh-stack-skill:") {
 			t.Fatalf("The installer did not reject both source conflicts: %v", err)
 		}
 
@@ -295,9 +297,9 @@ func runGitHubInstallerIntegrationStage(t *testing.T) {
 		return
 	}
 
-	for _, strictMode := range []bool{true, true, false} {
-		if err := tools.InstallCustomTools(ctx, repository, strictMode, logger); err != nil {
-			t.Fatalf("Installing real dependencies with strict mode %t: %v", strictMode, err)
+	for _, extensive := range []bool{false, false, true} {
+		if err := tools.InstallCustomTools(ctx, repository, true, extensive, logger); err != nil {
+			t.Fatalf("Installing real dependencies with extensive mode %t: %v", extensive, err)
 		}
 	}
 

@@ -24,49 +24,24 @@ var errHomebrewOwnershipNeedsSudo = errors.New(
 	"homebrew path(s) are not owned by the current user and passwordless sudo is unavailable",
 )
 
-// CleanupHomebrewRepair removes incomplete brew downloads and runs cleanup.
+// CleanupHomebrew lets Homebrew clean its cache under its own locks.
 //
 // When cleanup fails because a Homebrew-managed path was left owned by another
 // user, it restores ownership of those paths and retries brew cleanup.
 //
 // Example:
 //
-//	if err := CleanupHomebrewRepair(ctx, logger); err != nil {
+//	if err := CleanupHomebrew(ctx, logger); err != nil {
 //		return err
 //	}
-func CleanupHomebrewRepair(ctx context.Context, logger *telemetry.Logger) error {
-	slog.InfoContext(ctx, "workspace: CleanupHomebrewRepair")
+func CleanupHomebrew(ctx context.Context, logger *telemetry.Logger) error {
+	slog.InfoContext(ctx, "workspace: CleanupHomebrew")
 	if runtime.GOOS != "darwin" {
 		return nil
 	}
 
 	if !runner.HasCommand("brew") {
 		return nil
-	}
-
-	cacheDir := filepath.Join(os.Getenv(homeEnvKey), "Library", "Caches", "Homebrew", "downloads")
-	if matches, err := filepath.Glob(filepath.Join(cacheDir, "*.incomplete")); err == nil &&
-		len(matches) > 0 {
-		relPaths := make([]string, 0, len(matches))
-		for _, match := range matches {
-			rel, relErr := filepath.Rel(cacheDir, match)
-			if relErr != nil || !filepath.IsLocal(rel) {
-				continue
-			}
-
-			relPaths = append(relPaths, rel)
-		}
-
-		if len(relPaths) > 0 {
-			cacheRoot, openErr := os.OpenRoot(cacheDir)
-			if openErr == nil {
-				for _, rel := range relPaths {
-					_ = cacheRoot.RemoveAll(rel)
-				}
-
-				_ = cacheRoot.Close()
-			}
-		}
 	}
 
 	out, err := cmdexec.OutputWithLogger(ctx, logger, "brew", "cleanup", "--prune=all")

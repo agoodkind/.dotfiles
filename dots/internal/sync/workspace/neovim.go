@@ -2,6 +2,8 @@ package workspace
 
 import (
 	"context"
+	_ "embed"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -14,67 +16,15 @@ import (
 	"goodkind.io/.dotfiles/internal/telemetry"
 )
 
-// CleanupNeovimRepair removes stale Neovim plugin and swap file directories.
+//go:embed update-neovim.lua
+var neovimUpdateScript string
+
+var errNeovimClone = errors.New("retry after the Neovim plugin download finishes")
+
+// UpdateNeovimPlugins updates configured plugins and parsers.
 //
-// Repair invokes CleanupNeovimRepair during sync repair.
-// It deletes unfinished lazy.nvim clones and empty plugin directories
-// under the XDG data and state paths.
-//
-// Example:
-//
-//	if err := CleanupNeovimRepair(ctx, logger); err != nil {
-//		return err
-//	}
-func CleanupNeovimRepair(ctx context.Context, logger *telemetry.Logger) error {
-	slog.InfoContext(ctx, "workspace: CleanupNeovimRepair")
-	nvimData := filepath.Join(xdgDataDir(), "nvim")
-	lazyDir := filepath.Join(nvimData, "lazy")
-	if entries, err := os.ReadDir(lazyDir); err == nil {
-		for _, entry := range entries {
-			name := entry.Name()
-			if strings.HasSuffix(name, ".cloning") {
-				_ = os.RemoveAll(filepath.Clean(filepath.Join(lazyDir, name)))
-			}
-		}
-
-		for _, entry := range entries {
-			if !entry.IsDir() {
-				continue
-			}
-
-			entries2, err := os.ReadDir(filepath.Join(lazyDir, entry.Name()))
-			if err != nil || len(entries2) == 0 {
-				_ = os.RemoveAll(filepath.Clean(filepath.Join(lazyDir, entry.Name())))
-			}
-		}
-	}
-
-	swapDirs := []string{
-		filepath.Join(xdgStateDir(), "nvim", "swap"),
-		filepath.Join(xdgDataDir(), "nvim", "swap"),
-	}
-	for _, dir := range swapDirs {
-		files, err := filepath.Glob(filepath.Join(dir, "*.swp"))
-		if err == nil {
-			for _, file := range files {
-				_ = os.Remove(filepath.Clean(file))
-			}
-		}
-	}
-
-	return nil
-}
-
-const treeSitterVersionFieldCount = 2
-
-const treeSitterInstallCommand = "+lua require('nvim-treesitter').install({" +
-	"'bash','lua','vim','vimdoc','python','javascript','typescript','json','yaml'" +
-	"})"
-
-// UpdateNeovimPlugins runs Neovim lazy sync and tree-sitter parser installs.
-//
-// Sync invokes it when nvim and tree-sitter are installed and tree-sitter meets
-// the minimum version for parser installs.
+// Extensive sync waits for Neovim to finish maintenance. If a clone marker
+// exists, the caller gets its path and can retry after checking the download.
 //
 // Example:
 //
@@ -83,51 +33,48 @@ const treeSitterInstallCommand = "+lua require('nvim-treesitter').install({" +
 //	}
 func UpdateNeovimPlugins(ctx context.Context, logger *telemetry.Logger) error {
 	if !runner.HasCommand("nvim") {
+		common.InfoContext(ctx, logger, "Skipping Neovim maintenance because nvim is unavailable")
+
 		return nil
 	}
 
-	if err := cmdexec.RunWithLogger(
+	// lazy.nvim can delete a partial clone when it starts another installation.
+	lazyDir := filepath.Join(xdgDataDir(), "nvim", "lazy")
+	entries, err := os.ReadDir(lazyDir)
+	if err != nil && !os.IsNotExist(err) {
+		slog.WarnContext(ctx, "checking Neovim downloads", "directory", lazyDir, "err", err)
+
+		return fmt.Errorf("checking Neovim downloads in %s: %w", lazyDir, err)
+	}
+
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".cloning") {
+			marker := filepath.Join(lazyDir, entry.Name())
+			slog.WarnContext(ctx, "Neovim plugin download in progress", "marker", marker)
+
+			return fmt.Errorf("check %s and %w", marker, errNeovimClone)
+		}
+	}
+
+	// A successful script closes Neovim. If startup or the script fails, cquit
+	// returns a nonzero status instead of waiting for interactive input.
+	if err := cmdexec.RunWithLoggerAndEnv(
 		ctx,
 		logger,
+		append(os.Environ(), "DOTFILES_NVIM_SYNC=1"),
 		"nvim",
 		"--headless",
+		"-n",
+		"-i",
+		"NONE",
 		"-c",
-		"lua require('lazy').sync()",
+		"lua "+neovimUpdateScript,
 		"-c",
-		"qa",
+		"cquit",
 	); err != nil {
-		slog.WarnContext(ctx, "workspace: running neovim lazy sync", "err", err)
+		slog.WarnContext(ctx, "updating Neovim plugins and parsers", "err", err)
 
-		return fmt.Errorf("running neovim lazy sync: %w", err)
-	}
-
-	if !runner.HasCommand("tree-sitter") {
-		return nil
-	}
-
-	if versionOutput, err := cmdexec.OutputWithLoggerAndEnv(
-		ctx,
-		logger,
-		nil,
-		"tree-sitter",
-		"--version",
-	); err == nil {
-		parts := strings.Fields(versionOutput)
-		if len(parts) >= treeSitterVersionFieldCount {
-			version := strings.TrimPrefix(parts[1], "v")
-			if common.VersionAtLeast(version, "0.21.0") {
-				common.InfoContext(ctx, logger, "  treesitter parsers")
-				_ = cmdexec.RunWithLogger(
-					ctx,
-					logger,
-					"nvim",
-					"--headless",
-					treeSitterInstallCommand,
-					"+sleep 10",
-					"+qa",
-				)
-			}
-		}
+		return fmt.Errorf("updating Neovim plugins and parsers: %w", err)
 	}
 
 	return nil

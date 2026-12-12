@@ -45,7 +45,7 @@ const (
 	flagHelpShort        installFlag = "-h"
 	flagUseDefaults      installFlag = "--use-defaults"
 	flagUseDefaultsShort installFlag = "-d"
-	flagRepair           installFlag = "--repair"
+	flagExtensive        installFlag = "--extensive"
 	flagQuick            installFlag = "--quick"
 	flagSkipGit          installFlag = "--skip-git"
 	flagSkipNetwork      installFlag = "--skip-network"
@@ -194,15 +194,15 @@ func runDeferredAgentSync(
 func printInstallUsage(ctx context.Context) {
 	logInfo(
 		ctx,
-		"Usage: dots install [--use-defaults] [--quick] [--skip-git] [--skip-network] [--repair] [--strict]",
+		"Usage: dots install [--use-defaults] [--quick | --extensive] [--skip-git] [--skip-network] [--strict]",
 	)
 }
 
 func parseInstallArgs(args []string) (bool, sync.Options, bool, error) {
+	var quick, extensive bool
 	useDefaults := false
 	syncOpts := sync.Options{
-		RepairMode:     false,
-		QuickMode:      false,
+		Mode:           sync.Standard,
 		SkipGit:        false,
 		SkipNetwork:    false,
 		SkipCorpusSync: false,
@@ -219,10 +219,10 @@ func parseInstallArgs(args []string) (bool, sync.Options, bool, error) {
 		case flagUseDefaults, flagUseDefaultsShort:
 			useDefaults = true
 			syncOpts.UseDefaults = true
-		case flagRepair:
-			syncOpts.RepairMode = true
+		case flagExtensive:
+			extensive = true
 		case flagQuick:
-			syncOpts.QuickMode = true
+			quick = true
 		case flagSkipGit:
 			syncOpts.SkipGit = true
 		case flagSkipNetwork:
@@ -234,7 +234,14 @@ func parseInstallArgs(args []string) (bool, sync.Options, bool, error) {
 		}
 	}
 
-	syncOpts.UseDefaults = useDefaults
+	mode, err := sync.SelectMode(quick, extensive)
+	if err != nil {
+		slog.Warn("invalid sync mode", "err", err)
+
+		return false, syncOpts, false, fmt.Errorf("invalid sync mode: %w", err)
+	}
+
+	syncOpts.Mode = mode
 
 	return useDefaults, syncOpts, false, nil
 }

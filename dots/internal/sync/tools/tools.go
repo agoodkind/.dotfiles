@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -38,14 +39,40 @@ const (
 	installMethodGHSkill       installMethod = "gh-skill"
 )
 
-// InstallCustomTools installs or updates the custom CLI tools defined in the catalog.
+var (
+	errToolCatalog     = errors.New("cannot load custom tools, check the dotfiles catalog")
+	errToolDeclaration = errors.New("set id and bin without a directory")
+	errToolMethod      = errors.New("unknown install method")
+	errLatestVersion   = errors.New("cannot determine the latest version")
+	errMissingBinary   = errors.New("cannot find installed executable")
+	errVersionTooOld   = errors.New("installed version does not meet the requirement")
+	errMissingVersion  = errors.New("command did not report a version number")
+)
+
+// InstallCustomTools installs missing tools and enforces minimum versions.
+//
+// Extensive sync also checks for upgrades. Strict mode stops at the first
+// failure. Otherwise, sync continues and reports all tool failures.
+//
+// Example:
+//
+//	err := InstallCustomTools(ctx, dotfiles, strict, extensive, logger)
+//	if err != nil {
+//		return err
+//	}
 func InstallCustomTools(
 	ctx context.Context,
 	_ string,
 	strictMode bool,
+	extensive bool,
 	logger *telemetry.Logger,
 ) error {
-	return runCustomTools(ctx, strictMode, logger)
+	entries := catalog.DefaultToolDeclarations()
+	if entries == nil {
+		return errToolCatalog
+	}
+
+	return runCustomTools(ctx, entries, strictMode, extensive, logger)
 }
 
 type githubRelease struct {
@@ -62,109 +89,117 @@ type crateResponse struct {
 	} `json:"crate"`
 }
 
-func runCustomTools(ctx context.Context, strictMode bool, logger *telemetry.Logger) error {
-	entries := catalog.DefaultToolDeclarations()
-	failed := make([]string, 0)
+func runCustomTools(
+	ctx context.Context,
+	entries []catalog.ToolDeclaration,
+	strictMode bool,
+	extensive bool,
+	logger *telemetry.Logger,
+) error {
+	var failures []error
+	var skipped []string
 
 	for _, tool := range entries {
-		if tool.ID == "" || tool.Bin == "" {
+		if !isPlatformAllowed(tool) {
 			continue
 		}
 
-		if err := installCustomTool(ctx, tool, strictMode, logger); err != nil {
-			failed = append(failed, tool.ID)
-			_ = telemetry.Notify(
-				"warn",
-				"tool install/upgrade failed: "+tool.ID,
-				common.SyncLogPath(),
-				telemetry.RunID(ctx),
-			)
-			common.WarnContextf(ctx, logger, "  %s: failed: %s", tool.ID, err.Error())
+		if installMethod(tool.InstallMethod) == installMethodCargo &&
+			!strictMode && os.Getenv("GITHUB_ACTIONS") == "true" {
+			skipped = append(skipped, tool.ID)
+
+			continue
+		}
+
+		if err := installCustomTool(ctx, tool, extensive, logger); err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", tool.ID, err))
 			logger.WarnContextWithErr(ctx, "  "+tool.ID+": failed", err)
+			if strictMode || ctx.Err() != nil {
+				break
+			}
 		}
 	}
 
-	if len(failed) > 0 {
-		message := "custom tools completed with failures: " + strings.Join(failed, ", ")
-		logger.WarnContext(ctx, "  "+message)
-		if strictMode {
-			return fmt.Errorf("%s", message)
-		}
-
-		return nil
+	if len(skipped) > 0 {
+		message := "Non-strict GitHub Actions skipped Cargo tools: " + strings.Join(skipped, ", ")
+		logger.InfoContext(ctx, message)
 	}
 
-	return nil
+	if len(failures) > 0 {
+		slog.WarnContext(ctx, "custom tool installation failed", "failures", len(failures))
+	}
+
+	return errors.Join(failures...)
 }
 
 func installCustomTool(
 	ctx context.Context,
 	tool catalog.ToolDeclaration,
-	strictMode bool,
+	extensive bool,
 	logger *telemetry.Logger,
 ) error {
-	if !isPlatformAllowed(tool) {
-		return nil
-	}
-
-	if tool.InstallMethod == "" {
-		logger.WarnContext(ctx, "  skipping tool with no install method: "+tool.ID)
-		return nil
+	if tool.ID == "" || !filepath.IsLocal(tool.Bin) || filepath.Base(tool.Bin) != tool.Bin {
+		return errToolDeclaration
 	}
 
 	switch installMethod(tool.InstallMethod) {
 	case installMethodGHExtension:
-		return installGHExtension(ctx, tool, strictMode, logger)
+		return installGHExtension(ctx, tool, extensive, logger)
 	case installMethodGHSkill:
-		return installGHSkill(ctx, tool, strictMode, logger)
+		return installGHSkill(ctx, tool, extensive, logger)
 	case installMethodScript, installMethodCargo, installMethodGitHubRelease:
+	default:
+		slog.WarnContext(ctx, "unknown tool installer", "method", tool.InstallMethod)
+
+		return fmt.Errorf("%w: %q", errToolMethod, tool.InstallMethod)
 	}
 
-	current := getCurrentToolVersion(ctx, tool.Bin, logger)
-	minimumSatisfied := tool.MinimumVersion == "" ||
-		common.VersionAtLeast(current, tool.MinimumVersion)
-	if strictMode && current != "" && minimumSatisfied {
-		logger.InfoContext(ctx, "  "+tool.ID+" is installed ("+current+")")
-		return nil
-	}
-
-	if current == "" {
-		return installAndVerifyTool(ctx, tool, strictMode, logger)
-	}
-
-	latest, err := resolveLatestVersion(ctx, tool)
+	current, err := getCurrentToolVersion(ctx, tool, logger)
 	if err != nil {
 		return err
 	}
 
-	if latest != "" && shouldSkipToolUpgrade(current, latest) {
-		logger.InfoContext(ctx, "  "+tool.ID+" is up to date ("+current+")")
-		return nil
+	required := normalizeSemver(tool.MinimumVersion)
+	if current != "" && (required == "" || common.VersionAtLeast(current, required)) {
+		if !extensive {
+			logger.InfoContext(ctx, "  "+tool.ID+" is installed ("+current+")")
+
+			return nil
+		}
+
+		latest, err := resolveLatestVersion(ctx, tool)
+		if err != nil {
+			return err
+		}
+
+		if latest == "" {
+			return errLatestVersion
+		}
+
+		if shouldSkipToolUpgrade(current, latest) {
+			logger.InfoContext(ctx, "  "+tool.ID+" is up to date ("+current+")")
+
+			return nil
+		}
+
+		required = normalizeSemver(latest)
 	}
 
-	return installAndVerifyTool(ctx, tool, strictMode, logger)
-}
-
-func installAndVerifyTool(
-	ctx context.Context,
-	tool catalog.ToolDeclaration,
-	strictMode bool,
-	logger *telemetry.Logger,
-) error {
-	if err := runToolInstall(ctx, tool, strictMode, logger); err != nil {
+	if err := runToolInstall(ctx, tool, logger); err != nil {
 		return err
 	}
 
-	if tool.MinimumVersion != "" {
-		current := getCurrentToolVersion(ctx, tool.Bin, logger)
-		if !common.VersionAtLeast(current, tool.MinimumVersion) {
-			return fmt.Errorf(
-				"%s requires version %s or later after installation; version on PATH is %q",
-				tool.ID,
-				tool.MinimumVersion,
-				current,
-			)
-		}
+	installed, err := getCurrentToolVersion(ctx, tool, logger)
+	if err != nil {
+		return err
+	}
+
+	if installed == "" {
+		return fmt.Errorf("%w: %s", errMissingBinary, tool.Bin)
+	}
+
+	if required != "" && !common.VersionAtLeast(installed, required) {
+		return fmt.Errorf("%w: need %s or later, found %s", errVersionTooOld, required, installed)
 	}
 
 	return nil
@@ -173,7 +208,6 @@ func installAndVerifyTool(
 func runToolInstall(
 	ctx context.Context,
 	tool catalog.ToolDeclaration,
-	strictMode bool,
 	logger *telemetry.Logger,
 ) error {
 	logger.InfoContext(ctx, "  installing "+tool.ID)
@@ -181,7 +215,7 @@ func runToolInstall(
 	case installMethodScript:
 		return installToolFromScript(ctx, tool.ID, tool.ScriptURL, tool.ScriptArgs, logger)
 	case installMethodCargo:
-		return installToolViaCargo(ctx, tool, strictMode, logger)
+		return installToolViaCargo(ctx, tool, logger)
 	case installMethodGitHubRelease:
 		return installToolFromGitHubRelease(
 			ctx,
@@ -193,18 +227,11 @@ func runToolInstall(
 			tool.ArchiveExt,
 			logger,
 		)
-	case installMethodGHExtension:
-		return installGHExtension(ctx, tool, strictMode, logger)
-	case installMethodGHSkill:
-		return installGHSkill(ctx, tool, strictMode, logger)
-	default:
-		logger.WarnContext(
-			ctx,
-			"  skipping tool with unknown install method: "+tool.ID+" ("+tool.InstallMethod+")",
-		)
-
-		return nil
+	case installMethodGHExtension, installMethodGHSkill:
+		return errToolMethod
 	}
+
+	return errToolMethod
 }
 
 func isPlatformAllowed(tool catalog.ToolDeclaration) bool {
@@ -239,16 +266,51 @@ func shouldSkipToolUpgrade(current, target string) bool {
 	return common.VersionAtLeast(current, normalizeSemver(target))
 }
 
-func getCurrentToolVersion(ctx context.Context, toolName string, logger *telemetry.Logger) string {
-	output, err := cmdexec.OutputWithLoggerAndEnv(ctx, logger, nil, toolName, "--version")
-	if err != nil {
-		return ""
+var toolVersionPattern = regexp.MustCompile(`\d+\.\d+(?:\.\d+)?`)
+
+func getCurrentToolVersion(
+	ctx context.Context,
+	tool catalog.ToolDeclaration,
+	logger *telemetry.Logger,
+) (string, error) {
+	binary, err := exec.LookPath(tool.Bin)
+	if errors.Is(err, exec.ErrNotFound) {
+		dirs := []string{filepath.Join(os.Getenv(homeEnvKey), ".local", "bin")}
+		if installMethod(tool.InstallMethod) == installMethodCargo {
+			dirs = cargoBinDirs()
+		}
+
+		for _, dir := range dirs {
+			candidate := filepath.Join(dir, tool.Bin)
+			if isExecutableFile(candidate) {
+				binary = candidate
+
+				break
+			}
+		}
+
+		if binary == "" {
+			return "", nil
+		}
+	} else if err != nil {
+		slog.WarnContext(ctx, "locating custom tool", "tool", tool.Bin, "err", err)
+
+		return "", fmt.Errorf("locating %s: %w", tool.Bin, err)
 	}
 
-	re := regexp.MustCompile(`\d+\.\d+(?:\.\d+)?`)
-	m := re.FindString(output)
+	output, err := cmdexec.OutputWithLogger(ctx, logger, binary, "--version")
+	if err != nil {
+		slog.WarnContext(ctx, "reading custom tool version", "tool", binary, "err", err)
 
-	return strings.TrimSpace(m)
+		return "", fmt.Errorf("reading %s version: %w", binary, err)
+	}
+
+	version := toolVersionPattern.FindString(output)
+	if version == "" {
+		return "", fmt.Errorf("%s --version: %w", binary, errMissingVersion)
+	}
+
+	return version, nil
 }
 
 func resolveLatestVersion(ctx context.Context, tool catalog.ToolDeclaration) (string, error) {
@@ -270,13 +332,8 @@ func resolveLatestVersion(ctx context.Context, tool catalog.ToolDeclaration) (st
 func installToolViaCargo(
 	ctx context.Context,
 	tool catalog.ToolDeclaration,
-	strictMode bool,
 	logger *telemetry.Logger,
 ) error {
-	if !strictMode && os.Getenv("GITHUB_ACTIONS") == "true" {
-		return nil
-	}
-
 	crateName := tool.CrateName
 	if tool.Version != "" {
 		crateName += "@" + tool.Version
@@ -289,7 +346,6 @@ func installToolViaCargo(
 		"install",
 		crateName,
 		"--locked",
-		"--force",
 	); err != nil {
 		slog.WarnContext(
 			ctx,
@@ -306,15 +362,15 @@ func installToolViaCargo(
 	return nil
 }
 
-// CargoExecutable resolves the cargo binary to a concrete path so installs work
-// even when ~/.cargo/bin is not yet on PATH within this process. The rust
-// bootstrap, and CI's rust-toolchain action, installs cargo under $CARGO_HOME or
-// $HOME/.cargo, which the restricted bootstrap PATH does not include, so a bare
-// "cargo" lookup misses it (this is what failed the macOS smoke: CARGO_HOME held
-// the real binary while the smoke ran under a temp HOME and a system-only PATH).
-// This mirrors how the Go bootstrap resolves GO_BINARY to an absolute path.
-// Resolution order: PATH, then $CARGO_HOME/bin, then $HOME/.cargo/bin, then the
-// bare name as a last resort.
+// CargoExecutable locates Cargo during bootstrap.
+//
+// A restricted PATH can omit Cargo after installation. Check PATH first,
+// then $CARGO_HOME/bin and $HOME/.cargo/bin. Return the command name if
+// lookup fails so process startup reports the missing dependency.
+//
+// Example:
+//
+//	cmd := exec.CommandContext(ctx, CargoExecutable(), "--version")
 func CargoExecutable() string {
 	if resolved, err := exec.LookPath("cargo"); err == nil {
 		return resolved
@@ -330,14 +386,23 @@ func CargoExecutable() string {
 	return "cargo"
 }
 
-// CargoAvailable reports whether cargo can be resolved on PATH or at the
-// canonical $CARGO_HOME / $HOME/.cargo install location.
+// CargoAvailable reports whether bootstrap can run Cargo.
+//
+// Check both PATH and the directories CargoExecutable searches when
+// a toolchain installation has not yet updated PATH.
+//
+// Example:
+//
+//	if CargoAvailable() {
+//		fmt.Println(CargoExecutable())
+//	}
 func CargoAvailable() bool {
 	return CargoExecutable() != "cargo"
 }
 
 func cargoBinDirs() []string {
-	dirs := make([]string, 0, 2)
+	var dirs []string
+
 	if cargoHome := os.Getenv("CARGO_HOME"); cargoHome != "" {
 		dirs = append(dirs, filepath.Join(cargoHome, "bin"))
 	}
@@ -350,12 +415,13 @@ func cargoBinDirs() []string {
 }
 
 func isExecutableFile(candidate string) bool {
-	info, err := os.Stat(filepath.Clean(candidate))
-	if err != nil {
+	if !filepath.IsAbs(candidate) {
 		return false
 	}
 
-	return !info.IsDir() && info.Mode()&0o111 != 0
+	_, err := exec.LookPath(candidate)
+
+	return err == nil
 }
 
 func installToolFromScript(
@@ -404,6 +470,7 @@ func installToolFromScript(
 	cmdArgs := append([]string{scriptPath}, expandedArgs...)
 	if err := cmdexec.RunWithLogger(ctx, logger, "sh", cmdArgs...); err != nil {
 		slog.WarnContext(ctx, "tools: installToolFromScript run failed", "name", name, "err", err)
+
 		return fmt.Errorf("running install script for %s: %w", name, err)
 	}
 
@@ -445,6 +512,7 @@ func installToolFromGitHubRelease(
 		if strings.Contains(asset.Name, osTag) && strings.Contains(asset.Name, archTag) &&
 			strings.HasSuffix(asset.Name, ext) {
 			assetURL = asset.BrowserDownloadURL
+
 			break
 		}
 	}
@@ -462,10 +530,8 @@ func installToolFromGitHubRelease(
 	return installToolArtifact(ctx, logger, bin, localPath)
 }
 
-// githubToken returns a token for authenticating GitHub API requests, checking
-// GITHUB_TOKEN, then GH_TOKEN, then the gh CLI's stored credential. Without one
-// the releases API rate-limits unauthenticated requests, which is what made tool
-// installs fail on hosts whose dispatch shell never exported a token.
+// githubToken checks GITHUB_TOKEN and GH_TOKEN before asking GitHub CLI
+// for credentials when a background shell lacks either variable.
 func githubToken(ctx context.Context) string {
 	if token := os.Getenv("GITHUB_TOKEN"); token != "" {
 		return token
@@ -509,6 +575,7 @@ func fetchLatestRelease(ctx context.Context, repo string) (githubRelease, error)
 	)
 	if err != nil {
 		slog.ErrorContext(ctx, "creating github request", "repo", repo, "err", err)
+
 		return rel, fmt.Errorf("creating github request for %s: %w", repo, err)
 	}
 
@@ -541,27 +608,6 @@ func fetchLatestRelease(ctx context.Context, repo string) (githubRelease, error)
 	return rel, nil
 }
 
-// LatestReleaseTag returns the tag name of the latest GitHub release of repo.
-//
-// The zinit installer compares this tag with the installed tag before it
-// downloads a release.
-//
-// Example:
-//
-//	tag, err := tools.LatestReleaseTag(ctx, "zdharma-continuum/zinit")
-//	if err != nil {
-//		return err
-//	}
-//	fmt.Println(tag) // "v3.14.0"
-func LatestReleaseTag(ctx context.Context, repo string) (string, error) {
-	release, err := fetchLatestRelease(ctx, repo)
-	if err != nil {
-		return "", err
-	}
-
-	return release.TagName, nil
-}
-
 func getLatestGitHubVersion(ctx context.Context, repo string) (string, error) {
 	release, err := fetchLatestRelease(ctx, repo)
 	if err != nil {
@@ -581,6 +627,7 @@ func getLatestCrateVersion(ctx context.Context, crateName string) (string, error
 	)
 	if err != nil {
 		slog.ErrorContext(ctx, "creating crates request", "crate", crateName, "err", err)
+
 		return "", fmt.Errorf("creating crates request for %s: %w", crateName, err)
 	}
 
@@ -654,6 +701,7 @@ func installToolArtifact(
 		tmpDir, err := os.MkdirTemp("", "dotfiles-tool-*")
 		if err != nil {
 			slog.WarnContext(ctx, "tools: installToolArtifact mkdirtemp failed", "err", err)
+
 			return fmt.Errorf("creating temp directory: %w", err)
 		}
 		defer os.RemoveAll(tmpDir)
@@ -670,6 +718,7 @@ func installToolArtifact(
 				tmpDir,
 			); err != nil {
 				slog.WarnContext(ctx, "tools: installToolArtifact unzip failed", "err", err)
+
 				return fmt.Errorf("extracting zip archive: %w", err)
 			}
 		case strings.HasSuffix(artifactPath, ".xz"):
@@ -683,6 +732,7 @@ func installToolArtifact(
 				tmpDir,
 			); err != nil {
 				slog.WarnContext(ctx, "tools: installToolArtifact tar xz failed", "err", err)
+
 				return fmt.Errorf("extracting xz archive: %w", err)
 			}
 		default:
@@ -696,6 +746,7 @@ func installToolArtifact(
 				tmpDir,
 			); err != nil {
 				slog.WarnContext(ctx, "tools: installToolArtifact tar gz failed", "err", err)
+
 				return fmt.Errorf("extracting tar archive: %w", err)
 			}
 		}
@@ -729,6 +780,7 @@ func decompressGzipBinary(source, destination string) error {
 	input, err := os.Open(source)
 	if err != nil {
 		slog.Warn("tools: decompressGzipBinary open failed", "source", source, "err", err)
+
 		return fmt.Errorf("opening gzip file %s: %w", source, err)
 	}
 	defer input.Close()
@@ -770,6 +822,7 @@ func installFromDir(tool, dir string) error {
 	targetDir := filepath.Join(homeDir, ".local", "bin")
 	if err := os.MkdirAll(filepath.Clean(targetDir), 0o755); err != nil {
 		slog.Warn("tools: installFromDir mkdir failed", "err", err)
+
 		return fmt.Errorf("creating target directory: %w", err)
 	}
 
@@ -781,6 +834,7 @@ func installFromDir(tool, dir string) error {
 
 	if found == "" {
 		slog.Warn("tools: installFromDir binary not found", "tool", tool)
+
 		return fmt.Errorf("binary %s not found in archive", tool)
 	}
 
@@ -799,6 +853,7 @@ func findArchiveToolBinary(dir string, tool string) (string, error) {
 			info, err := entry.Info()
 			if err != nil {
 				slog.Warn("reading archive executable", "name", entry.Name(), "err", err)
+
 				return false, fmt.Errorf("reading archive executable %s: %w", entry.Name(), err)
 			}
 
@@ -824,6 +879,7 @@ func findArchiveEntry(dir string, matches func(string, os.DirEntry) (bool, error
 		func(path string, entry os.DirEntry, err error) error {
 			if err != nil {
 				slog.Warn("tools: findArchiveEntry walk failed", "err", err)
+
 				return fmt.Errorf("walking archive directory: %w", err)
 			}
 
@@ -838,6 +894,7 @@ func findArchiveEntry(dir string, matches func(string, os.DirEntry) (bool, error
 
 			if matched {
 				found = path
+
 				return filepath.SkipAll
 			}
 
@@ -859,6 +916,7 @@ func isPrefixedExecutableArchiveEntry(path string, entry os.DirEntry, tool strin
 	info, err := entry.Info()
 	if err != nil {
 		slog.Warn("tools: isPrefixedExecutableArchiveEntry info failed", "path", path, "err", err)
+
 		return false, fmt.Errorf("reading archive entry %s: %w", path, err)
 	}
 
@@ -872,6 +930,7 @@ func copyExecutable(src, dst string) error {
 	payload, err := os.ReadFile(cleanSrc)
 	if err != nil {
 		slog.Warn("tools: copyExecutable read failed", "err", err)
+
 		return fmt.Errorf("reading executable %s: %w", src, err)
 	}
 
@@ -899,7 +958,17 @@ func copyExecutable(src, dst string) error {
 	return nil
 }
 
-// DownloadToTempFile downloads fileURL to a temporary file and returns its path.
+// DownloadToTempFile saves a download and returns its temporary path.
+//
+// Callers remove the file after installation.
+//
+// Example:
+//
+//	script, err := DownloadToTempFile(ctx, logger, url)
+//	if err != nil {
+//		return err
+//	}
+//	defer os.Remove(script)
 func DownloadToTempFile(ctx context.Context, _ *telemetry.Logger, fileURL string) (string, error) {
 	return downloadToTempFile(ctx, fileURL)
 }
@@ -909,6 +978,7 @@ func downloadToTempFile(ctx context.Context, fileURL string) (string, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, fileURL, nil)
 	if err != nil {
 		slog.ErrorContext(ctx, "creating download request", "url", fileURL, "err", err)
+
 		return "", fmt.Errorf("creating request for %s: %w", fileURL, err)
 	}
 
@@ -943,6 +1013,7 @@ func downloadToTempFile(ctx context.Context, fileURL string) (string, error) {
 	_, err = io.Copy(tmp, response.Body)
 	if err != nil {
 		_ = tmp.Close()
+
 		return "", fmt.Errorf("copying response body: %w", err)
 	}
 

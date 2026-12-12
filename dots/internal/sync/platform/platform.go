@@ -39,6 +39,8 @@ type Request struct {
 	Logger      *telemetry.Logger
 	UseDefaults bool
 	StrictMode  bool
+	Extensive   bool
+	SkipNetwork bool
 }
 
 // Installer applies platform-specific setup for a host.

@@ -19,6 +19,7 @@ type PackageConfig struct {
 	UbuntuPPAs       []string          `toml:"ubuntu_ppas"`
 	SnapPackages     []string          `toml:"snap_packages"`
 	BrewSpecific     []string          `toml:"brew_specific"`
+	BrewPinnedCasks  []string          `toml:"brew_pinned_casks"`
 	BrewCasks        map[string]string `toml:"brew_casks"`
 	GoPackages       map[string]string `toml:"go_packages"`
 	CargoPackages    []string          `toml:"cargo_packages"`
@@ -126,24 +127,23 @@ var (
 	errLoad  error
 )
 
-// DefaultPackageConfig returns the package config from the catalog, or a zero-value config on load error.
+// DefaultPackageConfig returns a copy of the package catalog.
+//
+// Check for nil before starting upgrades. A catalog load failure prevents
+// the installer from determining which packages require pins.
+//
+// Example:
+//
+//	cfg := catalog.DefaultPackageConfig()
+//	if cfg == nil {
+//		return errMissingPackageConfig
+//	}
 func DefaultPackageConfig() *PackageConfig {
 	loadCatalog()
 	mu.RLock()
 	defer mu.RUnlock()
 	if errLoad != nil {
-		return &PackageConfig{
-			CommonPackages:   nil,
-			AptSpecific:      nil,
-			UbuntuPPAs:       nil,
-			SnapPackages:     nil,
-			BrewSpecific:     nil,
-			BrewCasks:        nil,
-			GoPackages:       nil,
-			CargoPackages:    nil,
-			CargoGitPackages: nil,
-			AptRepos:         nil,
-		}
+		return nil
 	}
 
 	source := cached.Packages
@@ -153,6 +153,7 @@ func DefaultPackageConfig() *PackageConfig {
 		UbuntuPPAs:       append([]string{}, source.UbuntuPPAs...),
 		SnapPackages:     append([]string{}, source.SnapPackages...),
 		BrewSpecific:     append([]string{}, source.BrewSpecific...),
+		BrewPinnedCasks:  append([]string{}, source.BrewPinnedCasks...),
 		CargoPackages:    append([]string{}, source.CargoPackages...),
 		BrewCasks:        make(map[string]string, len(source.BrewCasks)),
 		GoPackages:       make(map[string]string, len(source.GoPackages)),

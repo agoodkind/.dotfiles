@@ -29,8 +29,7 @@ import (
 
 // Options controls which phases and checks the sync pipeline performs.
 type Options struct {
-	RepairMode     bool
-	QuickMode      bool
+	Mode           Mode
 	SkipGit        bool
 	SkipNetwork    bool
 	SkipCorpusSync bool
@@ -48,10 +47,41 @@ const (
 // ErrSyncAlreadyRunning indicates that another process owns the sync lock.
 var ErrSyncAlreadyRunning = errors.New("sync already running")
 
-var commandLogger *telemetry.Logger
-
-// Run executes the full dotfiles sync pipeline with the given options.
+// Run executes a manual sync under the same lock as scheduled maintenance.
+//
+// Quick and standard syncs leave the weekly deadline unchanged.
+//
+// Example:
+//
+//	if err := sync.Run(ctx, options); err != nil {
+//		return err
+//	}
 func Run(ctx context.Context, options Options) error {
+	return run(ctx, options, nil)
+}
+
+type schedule func(context.Context) (Mode, bool, error)
+
+// RunScheduled chooses work after acquiring the sync lock.
+//
+// The scheduler checks for new commits and decides whether maintenance is due.
+//
+// Example:
+//
+//	if err := sync.RunScheduled(ctx, selectWork); err != nil {
+//		return err
+//	}
+func RunScheduled(ctx context.Context, selectWork func(context.Context) (Mode, bool, error)) error {
+	var options Options
+	options.SkipGit = true
+	options.SkipCursorSync = true
+	options.UseDefaults = true
+	options.Mode = Quick
+
+	return run(ctx, options, selectWork)
+}
+
+func run(ctx context.Context, options Options, selectWork schedule) error {
 	dotfiles := resolveDotfilesEnv()
 	ctx = telemetry.WithRun(ctx)
 
@@ -60,29 +90,86 @@ func Run(ctx context.Context, options Options) error {
 		return err
 	}
 	defer logger.Close()
-	commandLogger = logger
-	defer func() {
-		commandLogger = nil
-		runner.SetLogger(nil)
-	}()
-	runner.SetLogger(commandLogger)
-	_ = os.Setenv(dotfilesLogEnvKey, logPath)
-
-	notify := newNotifier(ctx, logger, logPath)
-	worktreeLayout, isWorktree := forceWorktreeDryRun(ctx, dotfiles, &options, logger)
 
 	lockFile, flockFdInt, err := acquireSyncLock(ctx, logger)
 	if err != nil {
 		return err
 	}
-
 	defer lockFile.Close()
 	defer syscall.Flock(flockFdInt, syscall.LOCK_UN)
 
-	failed := make([]string, 0)
-	logger.InfoContext(ctx, "Dotfiles sync started")
+	runner.SetLogger(logger)
+	defer runner.SetLogger(nil)
+	_ = os.Setenv(dotfilesLogEnvKey, logPath)
 
-	runStep := func(name string, critical bool, fn func(context.Context) error) error {
+	notify := newNotifier(ctx, logger, logPath)
+	layout, worktree := forceWorktreeDryRun(ctx, dotfiles, &options, logger)
+	if selectWork != nil && !options.DryRun {
+		mode, needed, selectErr := selectWork(ctx)
+		if selectErr != nil {
+			notify("error", "Could not schedule sync: "+selectErr.Error())
+			return selectErr
+		}
+
+		if !needed {
+			return nil
+		}
+
+		options.Mode = mode
+	}
+
+	logger.InfoContext(ctx, "Dotfiles sync started")
+	err = execute(ctx, options, dotfiles, logger, runSteps, recordCompletion)
+	if err != nil {
+		logger.ErrorContextWithErr(ctx, "Sync failed", err)
+		notify("error", "Sync failed: "+strings.ReplaceAll(err.Error(), "\n", ". "))
+
+		return err
+	}
+
+	switch {
+	case worktree:
+		notify(
+			"info",
+			"Dotfiles sync ran as a dry run from linked worktree "+layout.Root+
+				". Run sync from "+layout.MainWorktree()+" to apply changes.",
+		)
+		logger.SuccessContext(ctx, "Dotfiles worktree dry run completed")
+	case options.DryRun:
+		logger.SuccessContext(ctx, "Dotfiles dry run completed")
+	case options.Mode == Extensive && options.SkipNetwork:
+		logger.InfoContext(ctx, "Skipped network updates. The weekly deadline has not changed.")
+	default:
+		logger.SuccessContext(ctx, "Dotfiles synced")
+		if selectWork != nil {
+			message := "Dotfiles updated in background"
+			if options.Mode == Extensive {
+				message = "Weekly maintenance completed"
+			}
+
+			notify("success", message)
+		}
+	}
+
+	return nil
+}
+
+func execute(
+	ctx context.Context,
+	options Options,
+	dotfiles string,
+	logger *telemetry.Logger,
+	steps func(Options, string, *telemetry.Logger, syncStep) error,
+	record func(string) error,
+) error {
+	var failures []error
+	step := func(name string, critical bool, fn func(context.Context) error) error {
+		if err := ctx.Err(); err != nil {
+			slog.WarnContext(ctx, "sync cancelled", "err", err)
+
+			return fmt.Errorf("sync cancelled: %w", err)
+		}
+
 		done := logger.SectionContext(ctx, name)
 		defer done()
 		if options.DryRun {
@@ -91,63 +178,44 @@ func Run(ctx context.Context, options Options) error {
 		}
 
 		if err := fn(ctx); err != nil {
-			if critical {
-				logger.ErrorContextWithErr(ctx, "FATAL: "+name, err)
-				notify("error", fmt.Sprintf("sync failed at %s: %v", name, err))
-
-				return err
+			logger.WarnContextWithErr(ctx, name, err)
+			failures = append(failures, fmt.Errorf("%s: %w", name, err))
+			if critical || options.StrictMode {
+				return errors.Join(failures...)
 			}
-
-			if options.StrictMode {
-				logger.ErrorContextWithErr(ctx, "STRICT: "+name, err)
-				notify("error", fmt.Sprintf("strict sync failed at %s: %v", name, err))
-
-				return fmt.Errorf("strict sync failed at %s: %w", name, err)
-			}
-
-			logger.WarnContextWithErr(ctx, "WARN: "+name, err)
-			notify("warn", "sync step failed (continued): "+name)
-			failed = append(failed, name)
 		}
 
 		return nil
 	}
-
-	if err := runLinkSteps(options, dotfiles, logger, runStep); err != nil {
+	if err := steps(options, dotfiles, logger, step); err != nil {
 		return err
 	}
 
-	if err := runConfigSteps(options, dotfiles, logger, runStep); err != nil {
+	if err := errors.Join(append(failures, ctx.Err())...); err != nil {
 		return err
 	}
 
-	if err := runUpdateSteps(options, dotfiles, logger, runStep); err != nil {
-		return err
+	if options.Mode == Extensive && !options.DryRun && !options.SkipNetwork {
+		return record(weeklyMarker(dotfiles))
 	}
-
-	if err := runCompilationSteps(dotfiles, logger, runStep); err != nil {
-		return err
-	}
-
-	if len(failed) > 0 {
-		msg := strings.Join(failed, ", ")
-		notify("warn", "sync completed with non-critical failures: "+msg)
-		logger.WarnContext(ctx, "Completed with non-critical failures: "+msg)
-	}
-
-	if isWorktree {
-		notify(
-			"info",
-			"Dotfiles sync ran as a dry run from linked worktree "+worktreeLayout.Root+". Run sync from "+worktreeLayout.MainWorktree()+" to apply changes.",
-		)
-		logger.SuccessContext(ctx, "Dotfiles worktree dry run completed")
-
-		return nil
-	}
-
-	logger.SuccessContext(ctx, "Dotfiles synced")
 
 	return nil
+}
+
+func runSteps(options Options, dotfiles string, logger *telemetry.Logger, step syncStep) error {
+	if err := runLinkSteps(options, dotfiles, logger, step); err != nil {
+		return err
+	}
+
+	if err := runConfigSteps(options, dotfiles, logger, step); err != nil {
+		return err
+	}
+
+	if err := runUpdateSteps(options, dotfiles, logger, step); err != nil {
+		return err
+	}
+
+	return runCompilationSteps(dotfiles, logger, step)
 }
 
 func forceWorktreeDryRun(
@@ -281,7 +349,7 @@ func runLinkSteps(options Options, dotfiles string, logger *telemetry.Logger, st
 		"Updating git repo",
 		true,
 		func(ctx context.Context) error {
-			return repository.UpdateGitRepoSync(ctx, options.SkipGit, logger)
+			return repository.UpdateGitRepoSync(ctx, options.SkipGit || options.SkipNetwork, logger)
 		},
 	); err != nil {
 		return err
@@ -385,14 +453,14 @@ func runUpdateSteps(
 	logger *telemetry.Logger,
 	step syncStep,
 ) error {
+	if options.Mode == Quick {
+		return runZinitSteps(options, logger, step)
+	}
+
 	if err := step(
 		"Running OS setup",
 		false,
 		func(ctx context.Context) error {
-			if options.QuickMode {
-				return nil
-			}
-
 			hostSource := platform.NewRuntimeHostSource(platform.NewRealHostSourceDeps())
 			sharedToolchain := toolchain.New(toolchain.NewRealDeps())
 			installers := []platform.Installer{
@@ -412,6 +480,8 @@ func runUpdateSteps(
 					Logger:      logger,
 					UseDefaults: options.UseDefaults,
 					StrictMode:  options.StrictMode,
+					Extensive:   options.Mode == Extensive,
+					SkipNetwork: options.SkipNetwork,
 				},
 			)
 		},
@@ -423,63 +493,48 @@ func runUpdateSteps(
 		return err
 	}
 
+	if options.SkipNetwork {
+		logger.Info("Skipping online tool and plugin updates")
+		return nil
+	}
+
 	if err := step(
 		"Installing custom tools",
 		false,
 		func(ctx context.Context) error {
-			if options.QuickMode || options.SkipNetwork {
-				return nil
-			}
-
-			return tools.InstallCustomTools(ctx, dotfiles, options.StrictMode, logger)
+			return tools.InstallCustomTools(
+				ctx,
+				dotfiles,
+				options.StrictMode,
+				options.Mode == Extensive,
+				logger,
+			)
 		},
 	); err != nil {
 		return err
+	}
+
+	if options.Mode != Extensive {
+		return nil
 	}
 
 	if err := step(
 		"Updating Neovim plugins",
 		false,
 		func(ctx context.Context) error {
-			if options.QuickMode || options.SkipNetwork {
-				return nil
-			}
-
 			return workspace.UpdateNeovimPlugins(ctx, logger)
 		},
 	); err != nil {
 		return err
 	}
 
-	if err := step(
-		"Repair: cleaning up Homebrew",
+	return step(
+		"Cleaning up Homebrew",
 		false,
 		func(ctx context.Context) error {
-			if !options.RepairMode {
-				return nil
-			}
-
-			return workspace.CleanupHomebrewRepair(ctx, logger)
+			return workspace.CleanupHomebrew(ctx, logger)
 		},
-	); err != nil {
-		return err
-	}
-
-	if err := step(
-		"Repair: cleaning up Neovim",
-		false,
-		func(ctx context.Context) error {
-			if !options.RepairMode {
-				return nil
-			}
-
-			return workspace.CleanupNeovimRepair(ctx, logger)
-		},
-	); err != nil {
-		return err
-	}
-
-	return nil
+	)
 }
 
 func runGlobalGitHooksStep(dotfiles string, logger *telemetry.Logger, step syncStep) error {
@@ -495,27 +550,41 @@ func runGlobalGitHooksStep(dotfiles string, logger *telemetry.Logger, step syncS
 }
 
 func runZinitSteps(options Options, logger *telemetry.Logger, step syncStep) error {
-	if err := step(
-		"Installing zinit",
-		false,
-		func(ctx context.Context) error {
-			onlyIfMissing := options.QuickMode || options.SkipNetwork
-
-			return workspace.InstallZinit(ctx, onlyIfMissing, logger)
-		},
-	); err != nil {
-		return err
-	}
-
 	return step(
-		"Updating and compiling zinit plugins",
+		"Maintaining Zinit",
 		false,
 		func(ctx context.Context) error {
-			if options.QuickMode || options.SkipNetwork {
+			if options.SkipNetwork {
+				logger.InfoContext(ctx, "Skipping Zinit network operations")
 				return nil
 			}
 
-			return workspace.UpdateZinitPlugins(ctx, logger)
+			if options.Mode == Quick {
+				_, err := os.Stat(filepath.Join(util.ZinitDir(), "zinit.zsh"))
+				if err == nil {
+					logger.InfoContext(ctx, "Zinit is already installed")
+
+					return nil
+				}
+
+				if !errors.Is(err, os.ErrNotExist) {
+					slog.WarnContext(ctx, "checking Zinit", "err", err)
+
+					return fmt.Errorf("checking Zinit: %w", err)
+				}
+			}
+
+			if err := workspace.InstallZinit(ctx, options.Mode != Extensive, logger); err != nil {
+				slog.WarnContext(ctx, "installing Zinit", "err", err)
+
+				return fmt.Errorf("installing Zinit: %w", err)
+			}
+
+			if options.Mode == Extensive {
+				return workspace.UpdateZinitPlugins(ctx, logger)
+			}
+
+			return nil
 		},
 	)
 }

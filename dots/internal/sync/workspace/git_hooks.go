@@ -228,6 +228,10 @@ func SyncGitHooks(ctx context.Context, dotfiles string, logger *telemetry.Logger
 		}
 
 		target := filepath.Join(destination, entry.Name())
+		if common.IsSymlinkTo(target, filepath.Join(hooksPath, entry.Name())) {
+			continue
+		}
+
 		_ = os.Remove(target)
 		// An absolute link target stays correct wherever the shared git
 		// directory sits relative to the working tree.

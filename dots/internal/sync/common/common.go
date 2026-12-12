@@ -387,28 +387,6 @@ func RunDebianPrivilegedCommand(
 	return nil
 }
 
-// OutputDebianPrivilegedCommand runs a command as root or through passwordless sudo and returns its output.
-func OutputDebianPrivilegedCommand(
-	ctx context.Context,
-	logger *telemetry.Logger,
-	command string,
-	args ...string,
-) (string, error) {
-	prefix, err := CurrentDebianPrivilegePrefix(ctx, logger)
-	if err != nil {
-		return "", err
-	}
-
-	actualCommand, actualArgs := DebianPrivilegedCommand(prefix, command, args...)
-	out, err := cmdexec.OutputWithLogger(ctx, logger, actualCommand, actualArgs...)
-	if err != nil {
-		slog.ErrorContext(ctx, "running privileged command", "command", command, "err", err)
-		return "", fmt.Errorf("running privileged command %s: %w", command, err)
-	}
-
-	return out, nil
-}
-
 // VersionAtLeast reports whether the current dot-separated version string is greater than or equal to minimum.
 func VersionAtLeast(current, minimum string) bool {
 	currentParts := strings.Split(current, ".")

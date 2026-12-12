@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
 	"goodkind.io/.dotfiles/internal/catalog"
+	"goodkind.io/.dotfiles/internal/sync/platform"
 	"goodkind.io/.dotfiles/internal/telemetry"
 )
 
@@ -19,10 +21,12 @@ type commandCall struct {
 }
 
 type fakeCommands struct {
-	runCalls     []commandCall
-	succeedCalls []commandCall
-	runErrs      map[string]error
-	succeeds     map[string]bool
+	runCalls   []commandCall
+	runErrs    map[string]error
+	succeeds   map[string]bool
+	outputs    map[string]string
+	outputErrs map[string]error
+	ignorePin  bool
 }
 
 func (commands *fakeCommands) RunWithLogger(
@@ -39,7 +43,42 @@ func (commands *fakeCommands) RunWithLogger(
 		return err
 	}
 
+	if command == "defaults" && len(args) == 5 && args[0] == "write" {
+		kind, value := "Type is string", args[4]
+		if args[3] == "-bool" {
+			kind = "Type is boolean"
+			value = "0"
+			if args[4] == "true" {
+				value = "1"
+			}
+		}
+
+		commands.outputs[commandKey(command, "read-type", args[1], args[2])] = kind + "\n"
+		commands.outputs[commandKey(command, "read", args[1], args[2])] = value + "\n"
+	}
+
+	if command == "brew" && len(args) == 3 && args[1] == "--cask" && commands.outputs != nil {
+		switch args[0] {
+		case "install":
+			commands.outputs[commandKey("brew", "list", "--cask")] += args[2] + "\n"
+		case "pin":
+			if !commands.ignorePin {
+				commands.outputs[commandKey("brew", "list", "--cask", "--pinned")] += args[2] + "\n"
+			}
+		}
+	}
+
 	return nil
+}
+
+func (commands *fakeCommands) Output(
+	_ context.Context,
+	command string,
+	args ...string,
+) (string, error) {
+	key := commandKey(command, args...)
+
+	return commands.outputs[key], commands.outputErrs[key]
 }
 
 func (commands *fakeCommands) CommandSucceeds(
@@ -47,11 +86,6 @@ func (commands *fakeCommands) CommandSucceeds(
 	command string,
 	args ...string,
 ) bool {
-	commands.succeedCalls = append(
-		commands.succeedCalls,
-		commandCall{command: command, args: append([]string{}, args...)},
-	)
-
 	return commands.succeeds[commandKey(command, args...)]
 }
 
@@ -126,8 +160,13 @@ func (env fakeEnv) Getenv(key string) string {
 }
 
 type fakeCatalog struct {
+	macConfig      *catalog.MacConfig
 	packageConfig  *catalog.PackageConfig
 	macPatchConfig *catalog.MacPatchConfig
+}
+
+func (catalog fakeCatalog) MacConfig() *catalog.MacConfig {
+	return catalog.macConfig
 }
 
 func (catalog fakeCatalog) PackageConfig() *catalog.PackageConfig {
@@ -248,6 +287,198 @@ func TestEnsureHomebrewInstalledDownloadsAndRunsInstaller(t *testing.T) {
 	}
 }
 
+func configuredMacDefaults(t *testing.T) (*Installer, *fakeCommands) {
+	t.Helper()
+
+	commands := &fakeCommands{outputs: make(map[string]string)}
+	installer := &Installer{
+		deps: Deps{
+			Commands: commands,
+			Env:      fakeEnv{values: map[string]string{"HOME": "/home/test"}},
+			Files:    &fakeFiles{existing: map[string]bool{"/home/test/Screenshots": true}},
+			Catalog: fakeCatalog{
+				macConfig: &catalog.MacConfig{ScreenshotDir: "$HOME/Screenshots"},
+			},
+		},
+	}
+	if err := installer.runMacDefaults(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+
+	commands.runCalls = nil
+
+	return installer, commands
+}
+
+func TestMatchingDefaultsDoNotRewriteOrRestart(t *testing.T) {
+	t.Parallel()
+
+	installer, commands := configuredMacDefaults(t)
+	if err := installer.runMacDefaults(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(commands.runCalls) != 0 {
+		t.Fatalf("unchanged settings triggered commands: %#v", commands.runCalls)
+	}
+}
+
+func TestDefaultsRestartOnlyAffectedServices(t *testing.T) {
+	t.Parallel()
+
+	installer, commands := configuredMacDefaults(t)
+	commands.outputs[commandKey(
+		"defaults",
+		"read-type",
+		"com.apple.finder",
+		"ShowPathbar",
+	)] = "Type is string\n"
+	commands.outputs[commandKey("defaults", "read", "com.apple.finder", "ShowStatusBar")] = "0\n"
+	commands.outputs[commandKey(
+		"defaults",
+		"read",
+		"com.google.Chrome",
+		"BuiltInDnsClientEnabled",
+	)] = "1\n"
+
+	if err := installer.runMacDefaults(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []commandCall{
+		{
+			command: "defaults",
+			args:    []string{"write", "com.apple.finder", "ShowPathbar", "-bool", "true"},
+		},
+		{
+			command: "defaults",
+			args:    []string{"write", "com.apple.finder", "ShowStatusBar", "-bool", "true"},
+		},
+		{
+			command: "defaults",
+			args: []string{
+				"write",
+				"com.google.Chrome",
+				"BuiltInDnsClientEnabled",
+				"-bool",
+				"false",
+			},
+		},
+		{command: "killall", args: []string{"Finder"}},
+	}
+	if !reflect.DeepEqual(commands.runCalls, want) {
+		t.Fatalf("got %#v, want %#v", commands.runCalls, want)
+	}
+}
+
+func TestMissingScreenshotPreferenceRestartsSystemUIServer(t *testing.T) {
+	t.Parallel()
+
+	installer, commands := configuredMacDefaults(t)
+	commands.outputErrs = map[string]error{
+		commandKey("defaults", "read-type", "com.apple.screencapture", "location"): &exec.ExitError{
+			Stderr: []byte(
+				"Error: Could not find key 'location' in domain 'com.apple.screencapture'.",
+			),
+		},
+	}
+	if err := installer.runMacDefaults(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []commandCall{
+		{
+			command: "defaults",
+			args: []string{
+				"write",
+				"com.apple.screencapture",
+				"location",
+				"-string",
+				"/home/test/Screenshots",
+			},
+		},
+		{command: "killall", args: []string{"SystemUIServer"}},
+	}
+	if !reflect.DeepEqual(commands.runCalls, want) {
+		t.Fatalf("got %#v, want %#v", commands.runCalls, want)
+	}
+}
+
+func TestFailedDefaultWriteDoesNotRestartDock(t *testing.T) {
+	t.Parallel()
+
+	installer, commands := configuredMacDefaults(t)
+	commands.outputs[commandKey("defaults", "read", "com.apple.dock", "mineffect")] = "scale\n"
+	commands.runErrs = map[string]error{
+		commandKey(
+			"defaults",
+			"write",
+			"com.apple.dock",
+			"mineffect",
+			"-string",
+			"suck",
+		): os.ErrPermission,
+	}
+
+	err := installer.runMacDefaults(t.Context(), nil)
+	if !errors.Is(err, os.ErrPermission) || len(commands.runCalls) != 1 {
+		t.Fatalf("got %v from %#v", err, commands.runCalls)
+	}
+}
+
+func TestInstallTouchIDHelperRecognizesActiveRules(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name, path, content string
+		wantInstall         bool
+	}{
+		{"local rule", "/etc/pam.d/sudo_local", "auth sufficient pam_tid.so", false},
+		{
+			"legacy rule",
+			"/etc/pam.d/sudo",
+			"  auth\tsufficient /usr/lib/pam/pam_tid.so # active",
+			false,
+		},
+		{"comment", "/etc/pam.d/sudo_local", "#auth sufficient pam_tid.so", true},
+		{"unrelated module", "/etc/pam.d/sudo", "auth sufficient pam_other.so # pam_tid.so", true},
+	} {
+		t.Run(
+			test.name,
+			func(t *testing.T) {
+				t.Parallel()
+
+				commands := &fakeCommands{}
+				download := &fakeDownloader{path: "helper.sh"}
+				installer := &Installer{
+					deps: Deps{
+						Files: &fakeFiles{
+							readFiles: map[string][]byte{
+								test.path: []byte(test.content),
+							},
+						},
+						Commands: commands,
+						Download: download,
+					},
+				}
+				if err := installer.installTouchIDHelper(t.Context(), nil); err != nil {
+					t.Fatal(err)
+				}
+
+				ran := containsCommandCall(commands.runCalls, "sh", []string{"helper.sh"})
+				if ran != test.wantInstall || (download.url != "") != test.wantInstall {
+					t.Fatalf(
+						"downloaded=%v ran=%v want=%v",
+						download.url != "",
+						ran,
+						test.wantInstall,
+					)
+				}
+			},
+		)
+	}
+}
+
 func TestInstallMacPackagesStrictModeReturnsUpdateError(t *testing.T) {
 	t.Parallel()
 
@@ -270,7 +501,10 @@ func TestInstallMacPackagesStrictModeReturnsUpdateError(t *testing.T) {
 		},
 	}
 
-	err := installer.installMacPackages(context.Background(), true, nil)
+	err := installer.installMacPackages(
+		t.Context(),
+		platform.Request{StrictMode: true, Extensive: true},
+	)
 	if err == nil || !strings.Contains(err.Error(), "running brew update") {
 		t.Fatalf("installMacPackages() error = %v, want brew update error", err)
 	}
@@ -302,32 +536,16 @@ func TestInstallMacPackagesTrustsTapQualifiedFormulae(t *testing.T) {
 		},
 	}
 
-	if err := installer.installMacPackages(context.Background(), false, nil); err != nil {
+	if err := installer.installMacPackages(t.Context(), platform.Request{}); err != nil {
 		t.Fatalf("installMacPackages() returned error: %v", err)
 	}
 
-	if !containsCommandCall(
-		commands.succeedCalls,
-		"brew",
-		[]string{"trust", "--formula", "MisterTea/et/et"},
-	) {
-		t.Fatal("expected brew trust --formula MisterTea/et/et")
+	want := []commandCall{
+		{command: "brew", args: []string{"trust", "MisterTea/et"}},
+		{command: "brew", args: []string{"trust", "--formula", "MisterTea/et/et"}},
 	}
-
-	if !containsCommandCall(commands.succeedCalls, "brew", []string{"trust", "MisterTea/et"}) {
-		t.Fatal("expected brew trust MisterTea/et")
-	}
-
-	if containsCommandCall(commands.succeedCalls, "brew", []string{"trust", "--formula", "bat"}) {
-		t.Fatal("did not expect brew trust for core formula bat")
-	}
-
-	if !containsCommandCall(commands.runCalls, "brew", []string{"upgrade"}) {
-		t.Fatal("expected brew upgrade after formula install")
-	}
-
-	if !containsCommandCall(commands.runCalls, "brew", []string{"upgrade", "--cask", "--greedy"}) {
-		t.Fatal("expected brew upgrade --cask --greedy after formula install")
+	if !reflect.DeepEqual(commands.runCalls, want) {
+		t.Fatalf("standard formula operations = %#v, want %#v", commands.runCalls, want)
 	}
 }
 
@@ -336,10 +554,9 @@ func TestInstallMacPackagesTrustsTapQualifiedCasks(t *testing.T) {
 
 	commands := &fakeCommands{
 		succeeds: map[string]bool{
-			commandKey("brew", "trust", "--help"):                               true,
-			commandKey("brew", "list", "--cask", "ghostty"):                     true,
-			commandKey("brew", "list", "--cask", "someuser/some-tap/some-cask"): true,
+			commandKey("brew", "trust", "--help"): true,
 		},
+		outputs: map[string]string{commandKey("brew", "list", "--cask"): "ghostty\nsome-cask\n"},
 	}
 	installer := &Installer{
 		deps: Deps{
@@ -360,24 +577,16 @@ func TestInstallMacPackagesTrustsTapQualifiedCasks(t *testing.T) {
 		},
 	}
 
-	if err := installer.installMacPackages(context.Background(), false, nil); err != nil {
+	if err := installer.installMacPackages(t.Context(), platform.Request{}); err != nil {
 		t.Fatalf("installMacPackages() returned error: %v", err)
 	}
 
-	if !containsCommandCall(
-		commands.succeedCalls,
-		"brew",
-		[]string{"trust", "--cask", "someuser/some-tap/some-cask"},
-	) {
-		t.Fatal("expected brew trust --cask someuser/some-tap/some-cask")
+	want := []commandCall{
+		{command: "brew", args: []string{"trust", "someuser/some-tap"}},
+		{command: "brew", args: []string{"trust", "--cask", "someuser/some-tap/some-cask"}},
 	}
-
-	if !containsCommandCall(commands.succeedCalls, "brew", []string{"trust", "someuser/some-tap"}) {
-		t.Fatal("expected brew trust someuser/some-tap")
-	}
-
-	if containsCommandCall(commands.succeedCalls, "brew", []string{"trust", "--cask", "ghostty"}) {
-		t.Fatal("did not expect brew trust for core cask ghostty")
+	if !reflect.DeepEqual(commands.runCalls, want) {
+		t.Fatalf("standard cask operations = %#v, want %#v", commands.runCalls, want)
 	}
 }
 
@@ -440,7 +649,7 @@ func TestInstallMacPackagesUninstallsSpeedtestGoBeforeOfficialCLI(t *testing.T) 
 		},
 	}
 
-	if err := installer.installMacPackages(context.Background(), false, nil); err != nil {
+	if err := installer.installMacPackages(t.Context(), platform.Request{}); err != nil {
 		t.Fatalf("installMacPackages() returned error: %v", err)
 	}
 
@@ -497,30 +706,153 @@ func commandCallIndex(calls []commandCall, command string, args []string) int {
 	return -1
 }
 
-func TestInstallMacPackagesLenientModeContinuesAfterUpdateError(t *testing.T) {
-	t.Parallel()
-
+func newCaskInstaller() (*Installer, *fakeCommands, *fakeFiles) {
 	commands := &fakeCommands{
-		runErrs: map[string]error{
-			commandKey("brew", "update", "--quiet"): errors.New("brew update failed"),
+		succeeds: make(map[string]bool),
+		outputs: map[string]string{
+			commandKey("brew", "list", "--cask", "--pinned"): "manual-pin\n",
 		},
 	}
+	files := &fakeFiles{existing: make(map[string]bool)}
 	installer := &Installer{
 		deps: Deps{
 			Commands: commands,
-			Lookup: fakeLookup{
-				commands: map[string]bool{
-					"brew": true,
-				},
-			},
+			Files:    files,
+			Env:      fakeEnv{},
+			Lookup:   fakeLookup{commands: map[string]bool{"brew": true}},
 			Catalog: fakeCatalog{
-				packageConfig: &catalog.PackageConfig{},
+				packageConfig: &catalog.PackageConfig{
+					BrewCasks:       map[string]string{"google-chrome": "Google Chrome"},
+					BrewPinnedCasks: []string{"google-chrome"},
+				},
 			},
 		},
 	}
 
-	if err := installer.installMacPackages(context.Background(), false, nil); err != nil {
-		t.Fatalf("installMacPackages() returned error: %v", err)
+	return installer, commands, files
+}
+
+func TestInstallMacPackagesPinsManagedCasksOnce(t *testing.T) {
+	t.Parallel()
+	installer, commands, _ := newCaskInstaller()
+
+	for range 2 {
+		if err := installer.installMacPackages(t.Context(), platform.Request{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	want := []commandCall{
+		{command: "brew", args: []string{"install", "--cask", "google-chrome"}},
+		{command: "brew", args: []string{"pin", "--cask", "google-chrome"}},
+	}
+	if !reflect.DeepEqual(commands.runCalls, want) {
+		t.Fatalf("consecutive standard syncs ran %#v, want %#v", commands.runCalls, want)
+	}
+}
+
+func TestInstallMacPackagesLeavesUnmanagedAppsAlone(t *testing.T) {
+	t.Parallel()
+	installer, commands, files := newCaskInstaller()
+	files.existing["/Applications/Google Chrome.app"] = true
+	if err := installer.installMacPackages(t.Context(), platform.Request{}); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(commands.runCalls) != 0 {
+		t.Fatalf("unexpected changes to an unmanaged app: %#v", commands.runCalls)
+	}
+}
+
+func TestInstallMacPackagesPinsBeforeExtensiveUpgrades(t *testing.T) {
+	t.Parallel()
+	installer, commands, _ := newCaskInstaller()
+	commands.outputs[commandKey("brew", "list", "--cask")] = "google-chrome\n"
+	if err := installer.installMacPackages(
+		t.Context(),
+		platform.Request{Extensive: true},
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []commandCall{
+		{command: "brew", args: []string{"update", "--quiet"}},
+		{command: "brew", args: []string{"pin", "--cask", "google-chrome"}},
+		{command: "brew", args: []string{"upgrade", "--formula"}},
+		{command: "brew", args: []string{"upgrade", "--cask", "--greedy"}},
+	}
+	if !reflect.DeepEqual(commands.runCalls, want) {
+		t.Fatalf("extensive operations = %#v, want %#v", commands.runCalls, want)
+	}
+}
+
+func TestInstallMacPackagesBlocksCaskUpgradeWithoutVerifiedPin(t *testing.T) {
+	t.Parallel()
+	failure := errors.New("Homebrew command failed")
+
+	for _, test := range []struct {
+		name      string
+		configure func(*fakeCommands)
+	}{
+		{
+			"pin failure",
+			func(commands *fakeCommands) {
+				commands.runErrs = map[string]error{
+					commandKey("brew", "pin", "--cask", "google-chrome"): failure,
+				}
+			},
+		},
+		{"missing pin", func(commands *fakeCommands) { commands.ignorePin = true }},
+		{
+			"listing failure",
+			func(commands *fakeCommands) {
+				commands.outputErrs = map[string]error{
+					commandKey("brew", "list", "--cask", "--pinned"): failure,
+				}
+			},
+		},
+	} {
+		t.Run(
+			test.name,
+			func(t *testing.T) {
+				t.Parallel()
+				installer, commands, _ := newCaskInstaller()
+				test.configure(commands)
+				err := installer.installMacPackages(t.Context(), platform.Request{Extensive: true})
+				if err == nil || !strings.Contains(err.Error(), "skipping cask upgrades") {
+					t.Fatalf("expected cask upgrade skip, got %v", err)
+				}
+
+				if containsCommandCall(
+					commands.runCalls,
+					"brew",
+					[]string{"upgrade", "--cask", "--greedy"},
+				) ||
+					!containsCommandCall(
+						commands.runCalls,
+						"brew",
+						[]string{"upgrade", "--formula"},
+					) {
+					t.Fatalf("expected only independent formula upgrades: %#v", commands.runCalls)
+				}
+			},
+		)
+	}
+}
+
+func TestInstallMacPackagesReportsIndependentFailures(t *testing.T) {
+	t.Parallel()
+	installer, commands, _ := newCaskInstaller()
+	updateErr := errors.New("update failed")
+	upgradeErr := errors.New("upgrade failed")
+	commands.runErrs = map[string]error{
+		commandKey("brew", "update", "--quiet"):    updateErr,
+		commandKey("brew", "upgrade", "--formula"): upgradeErr,
+	}
+	err := installer.installMacPackages(t.Context(), platform.Request{Extensive: true})
+	if !errors.Is(err, updateErr) || !errors.Is(err, upgradeErr) ||
+		!containsCommandCall(commands.runCalls, "brew", []string{"upgrade", "--cask", "--greedy"}) {
+		t.Fatalf("got %v from %#v", err, commands.runCalls)
 	}
 }
 

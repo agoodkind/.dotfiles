@@ -1,11 +1,15 @@
 -- =============================================================================
 -- Bootstrap lazy.nvim
 -- =============================================================================
+local managed_sync = vim.env.DOTFILES_NVIM_SYNC == "1"
 local lazypath = vim.fn.stdpath("data") .. "/lazy/lazy.nvim"
 if not (vim.uv or vim.loop).fs_stat(lazypath) then
     local lazyrepo = "https://github.com/folke/lazy.nvim.git"
     local out = vim.fn.system({ "git", "clone", "--filter=blob:none", "--branch=stable", lazyrepo, lazypath })
     if vim.v.shell_error ~= 0 then
+        if managed_sync then
+            error("Failed to clone lazy.nvim: " .. out)
+        end
         vim.api.nvim_echo({
             { "Failed to clone lazy.nvim:\n", "ErrorMsg" },
             { out,                            "WarningMsg" },
@@ -62,7 +66,7 @@ require("lazy").setup({
             'nvim-treesitter/nvim-treesitter',
             lazy = false,
             branch = 'main',
-            build = ':TSUpdate',
+            build = not managed_sync and ':TSUpdate' or nil,
             config = function()
                 local ts = require('nvim-treesitter')
 
@@ -73,6 +77,12 @@ require("lazy").setup({
                 }
 
                 ts.setup(opts)
+
+                -- During maintenance, dots waits for parser tasks after updating plugins.
+                if managed_sync then
+                    vim.g.dotfiles_parsers = opts.ensure_installed
+                    return
+                end
 
                 -- Install missing parsers
                 local to_install = vim.tbl_filter(function(lang)
@@ -106,7 +116,7 @@ require("lazy").setup({
     -- colorscheme that will be used when installing plugins.
     install = { colorscheme = { "habamax" } },
     -- automatically check for plugin updates (silently)
-    checker = { enabled = true, notify = false },
+    checker = { enabled = not managed_sync, notify = false },
 })
 
 -- =============================================================================

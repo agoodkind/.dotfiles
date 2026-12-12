@@ -1,12 +1,16 @@
 package sync
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
+
+	"goodkind.io/.dotfiles/internal/telemetry"
 )
 
 func TestRunExitsWhenSyncLockIsHeld(t *testing.T) {
@@ -36,7 +40,7 @@ func TestRunExitsWhenSyncLockIsHeld(t *testing.T) {
 	err = Run(
 		t.Context(),
 		Options{
-			QuickMode:      true,
+			Mode:           Quick,
 			SkipGit:        true,
 			SkipNetwork:    true,
 			SkipCursorSync: true,
@@ -45,6 +49,18 @@ func TestRunExitsWhenSyncLockIsHeld(t *testing.T) {
 	)
 	if !errors.Is(err, ErrSyncAlreadyRunning) {
 		t.Fatalf("Run returned %v, want ErrSyncAlreadyRunning", err)
+	}
+
+	err = RunScheduled(
+		t.Context(),
+		func(context.Context) (Mode, bool, error) {
+			t.Fatal("scheduler attempted an update before acquiring the lock")
+
+			return Extensive, true, nil
+		},
+	)
+	if !errors.Is(err, ErrSyncAlreadyRunning) {
+		t.Fatalf("scheduled sync returned %v while busy", err)
 	}
 
 	logBytes, err := os.ReadFile(logPath)
@@ -72,5 +88,121 @@ func TestRunExitsWhenSyncLockIsHeld(t *testing.T) {
 
 	if err := Run(t.Context(), Options{DryRun: true}); err != nil {
 		t.Fatalf("sync after lock release: %v", err)
+	}
+}
+
+func TestSyncModesChooseMaintenance(t *testing.T) {
+	for _, test := range []struct {
+		mode Mode
+		want []string
+	}{
+		{Quick, []string{"Maintaining Zinit"}},
+		{Standard, []string{"Running OS setup", "Maintaining Zinit", "Installing custom tools"}},
+		{
+			Extensive,
+			[]string{
+				"Running OS setup",
+				"Maintaining Zinit",
+				"Installing custom tools",
+				"Updating Neovim plugins",
+				"Cleaning up Homebrew",
+			},
+		},
+	} {
+		var steps []string
+		err := runUpdateSteps(
+			Options{Mode: test.mode},
+			"",
+			nil,
+			func(name string, _ bool, _ func(context.Context) error) error {
+				steps = append(steps, name)
+
+				return nil
+			},
+		)
+		if err != nil || !slices.Equal(steps, test.want) {
+			t.Fatalf("mode %d ran %v, want %v, error %v", test.mode, steps, test.want, err)
+		}
+	}
+}
+
+func TestOnlyCompleteExtensiveSyncRecordsMaintenance(t *testing.T) {
+	dir := t.TempDir()
+	logger, err := telemetry.NewLogger(filepath.Join(dir, "test.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer logger.Close()
+
+	failure := errors.New("plugin update failed")
+	for _, test := range []struct {
+		name       string
+		options    Options
+		stepErr    error
+		wantRecord bool
+		wantSteps  int
+	}{
+		{"quick", Options{Mode: Quick}, nil, false, 2},
+		{"standard", Options{}, nil, false, 2},
+		{"offline", Options{Mode: Extensive, SkipNetwork: true}, nil, false, 2},
+		{"dry", Options{Mode: Extensive, DryRun: true}, nil, false, 0},
+		{"failed", Options{Mode: Extensive}, failure, false, 2},
+		{"strict", Options{Mode: Extensive, StrictMode: true}, failure, false, 1},
+		{"success", Options{Mode: Extensive}, nil, true, 2},
+	} {
+		t.Run(
+			test.name,
+			func(t *testing.T) {
+				ran := 0
+				steps := func(_ Options, _ string, _ *telemetry.Logger, step syncStep) error {
+					if err := step(
+						"plugins",
+						false,
+						func(context.Context) error {
+							ran++
+
+							return test.stepErr
+						},
+					); err != nil {
+						return err
+					}
+
+					return step(
+						"independent task",
+						false,
+						func(context.Context) error {
+							ran++
+
+							return nil
+						},
+					)
+				}
+				marker := filepath.Join(t.TempDir(), "weekly_update")
+				err := execute(
+					t.Context(),
+					test.options,
+					dir,
+					logger,
+					steps,
+					func(string) error {
+						return recordCompletion(marker)
+					},
+				)
+				if !errors.Is(err, test.stepErr) || ran != test.wantSteps {
+					t.Fatalf("ran %d steps, got %v", ran, err)
+				}
+
+				_, statErr := os.Stat(marker)
+				if test.wantRecord && statErr != nil || !test.wantRecord && !os.IsNotExist(
+					statErr,
+				) {
+					t.Fatalf(
+						"expected weekly completion %v, stat error %v",
+						test.wantRecord,
+						statErr,
+					)
+				}
+			},
+		)
 	}
 }

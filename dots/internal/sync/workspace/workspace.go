@@ -27,15 +27,6 @@ func xdgDataDir() string {
 	return filepath.Join(os.Getenv(homeEnvKey), ".local", "share")
 }
 
-// xdgStateDir returns the XDG_STATE_HOME directory, falling back to ~/.local/state.
-func xdgStateDir() string {
-	if v := os.Getenv("XDG_STATE_HOME"); v != "" {
-		return v
-	}
-
-	return filepath.Join(os.Getenv(homeEnvKey), ".local", "state")
-}
-
 // LinkDotfiles creates symlinks in the home directory for each file in the dotfiles home/ directory.
 func LinkDotfiles(ctx context.Context, dotfiles string, logger *telemetry.Logger) error {
 	slog.InfoContext(ctx, "workspace: LinkDotfiles")

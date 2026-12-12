@@ -244,31 +244,23 @@ function backup_local_changes() {
     fi
 }
 
-# Repair dotfiles by resetting to remote state
+# Use the same repository checks and sync lock as scheduled maintenance.
 function repair() {
-    echo "Repairing dotfiles..."
-    # Backup local changes before discarding
-    backup_local_changes
-
-    # Ensure we're on main branch
-    config checkout main
-    # Discard all local changes to tracked files
-    config reset --hard HEAD
-    # Remove untracked files and directories that might conflict
-    config clean -fd
-    # Pull latest changes
-    config pull || {
-        # If pull fails, force reset to remote
-        config fetch
-        config reset --hard origin/main
-        config clean -fd
-    }
-    "$DOTDOTFILES/sync.sh" --repair --skip-git "$@"
-    reload
+    "$DOTDOTFILES/sync.sh" --extensive "$@" || return $?
+    if ((! ${@[(Ie)--dry-run]})); then
+        reload
+    fi
 }
 
 # Quick sync dotfiles
 function sync() {
+    local arg
+    for arg in "$@"; do
+        if [[ "$arg" == "--extensive" ]]; then
+            "$DOTDOTFILES/sync.sh" "$@"
+            return $?
+        fi
+    done
     "$DOTDOTFILES/sync.sh" --quick "$@"
 }
 
@@ -278,24 +270,10 @@ function config() {
     shift # Remove subcommand from arguments
 
     case "$subcommand" in
-        update)
-            # Backup local changes before discarding
-            backup_local_changes
-
-            # Fetch latest changes first
-            config fetch
-            # Discard all local changes to tracked files
-            config reset --hard origin/main 2>/dev/null || true
-            # Remove untracked files and directories that might conflict
-            config clean -fd
-            # Now run repair which will sync everything
-            config repair "$@"
-            # repair already calls reload, no need to call it again
-            ;;
         reload)
             reload "$@"
             ;;
-        repair)
+        update | repair)
             repair "$@"
             ;;
         sync)

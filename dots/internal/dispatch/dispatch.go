@@ -47,7 +47,6 @@ const (
 func buildWorkersFromConfig(
 	ctx context.Context,
 	statusDir string,
-	logPath string,
 	dispatchConfig *catalog.DispatchConfig,
 	dispatchLogger *telemetry.Logger,
 	selected map[string]bool,
@@ -79,7 +78,6 @@ func buildWorkersFromConfig(
 							statusDir,
 							util.ResolveConfigPath(dispatchConfig.WeeklyUpdateMarker, dotfiles),
 							dispatchConfig.WeeklyUpdateHours,
-							notifyDispatchLogPath(logPath),
 							dispatchLogger,
 						)
 					},
@@ -141,7 +139,6 @@ func buildWorkersFromConfig(
 
 func defaultWorkerList(
 	statusDir string,
-	logPath string,
 	dispatchConfig *catalog.DispatchConfig,
 	dispatchLogger *telemetry.Logger,
 ) []workerEntry {
@@ -155,7 +152,6 @@ func defaultWorkerList(
 					statusDir,
 					util.ResolveConfigPath(dispatchConfig.WeeklyUpdateMarker, dotfiles),
 					dispatchConfig.WeeklyUpdateHours,
-					notifyDispatchLogPath(logPath),
 					dispatchLogger,
 				)
 			},
@@ -336,20 +332,13 @@ func RunWorkers(ctx context.Context, selectedWorkers []string) error {
 
 	selected := selectedWorkerSet(selectedWorkers)
 
-	workers := buildWorkersFromConfig(
-		ctx,
-		statusDir,
-		logPath,
-		dispatchConfig,
-		dispatchLogger,
-		selected,
-	)
+	workers := buildWorkersFromConfig(ctx, statusDir, dispatchConfig, dispatchLogger, selected)
 	if len(workers) == 0 {
 		if len(selected) > 0 {
 			return nil
 		}
 
-		workers = defaultWorkerList(statusDir, logPath, dispatchConfig, dispatchLogger)
+		workers = defaultWorkerList(statusDir, dispatchConfig, dispatchLogger)
 	}
 
 	workerDone := make(chan workerOutcome, len(workers))
@@ -391,14 +380,6 @@ func logWorkersStart(ctx context.Context, workers []workerEntry, logger *telemet
 	}
 
 	logger.InfoContext(ctx, "starting workers: "+strings.Join(workerNames, ", "))
-}
-
-func notifyDispatchLogPath(logPath string) string {
-	if logPath == "" {
-		return filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", "dispatch.log")
-	}
-
-	return logPath
 }
 
 const dispatchLockFileMode = 0o666

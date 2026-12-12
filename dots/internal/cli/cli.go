@@ -139,16 +139,19 @@ func runSync(args []string) int {
 	if slices.ContainsFunc(args, isHelpArg) {
 		logInfo("Usage:")
 		logInfo(
-			"  dots sync [--repair] [--quick] [--skip-git] [--skip-network] " +
+			"  dots sync [--quick | --extensive] [--skip-git] [--skip-network] " +
 				"[--skip-cursor-sync] [--dry-run] [--use-defaults] [--strict]",
 		)
+
+		logInfo("Default sync installs missing tools. Quick sync applies configuration only.")
+		logInfo("Extensive sync also upgrades packages and plugins and runs cleanup.")
 
 		return exitOK
 	}
 
 	flagSet := flag.NewFlagSet("sync", flag.ContinueOnError)
 	flagSet.SetOutput(io.Discard)
-	repairMode := flagSet.Bool("repair", false, "run full repair flow")
+	extensive := flagSet.Bool("extensive", false, "upgrade packages and plugins and clean up")
 	quickMode := flagSet.Bool("quick", false, "skip heavy network steps")
 	skipGit := flagSet.Bool("skip-git", false, "skip repository sync step")
 	skipNetwork := flagSet.Bool("skip-network", false, "skip networked operations")
@@ -165,11 +168,17 @@ func runSync(args []string) int {
 		return exitUsage
 	}
 
+	mode, err := syncer.SelectMode(*quickMode, *extensive)
+	if err != nil {
+		logWarn(err.Error())
+
+		return exitUsage
+	}
+
 	err = syncer.Run(
 		context.Background(),
 		syncer.Options{
-			RepairMode:     *repairMode,
-			QuickMode:      *quickMode,
+			Mode:           mode,
 			SkipGit:        *skipGit,
 			SkipNetwork:    *skipNetwork,
 			SkipCorpusSync: false,
@@ -333,7 +342,7 @@ func runGitHook(args []string) int {
 func printUsage() {
 	logInfo("Usage:")
 	logInfo(
-		"  dots sync [--repair] [--quick] [--skip-git] [--skip-network] " +
+		"  dots sync [--quick | --extensive] [--skip-git] [--skip-network] " +
 			"[--skip-cursor-sync] [--dry-run] [--use-defaults] [--strict]",
 	)
 	logInfo("  dots dispatch [worker...]")
@@ -341,8 +350,8 @@ func printUsage() {
 	logInfo("  dots refresh-shell-caches")
 	logInfo("  dots cursor-sync")
 	logInfo(
-		"  dots install [--use-defaults] [--quick] [--skip-git] " +
-			"[--skip-network] [--repair] [--strict]",
+		"  dots install [--use-defaults] [--quick | --extensive] [--skip-git] " +
+			"[--skip-network] [--strict]",
 	)
 	logInfo("  dots uninstall [--purge-packages]")
 	logInfo("  dots git-hook {reference-transaction|pre-commit|pre-rebase} [args]")

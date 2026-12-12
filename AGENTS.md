@@ -61,29 +61,16 @@ It spawns workers in parallel and waits for all of them:
 The `updater` worker runs in the background on every login (concurrency is
 prevented by the dispatch lock, see Background Dispatch above):
 
-1. Check internet connectivity.
-2. Install zinit if `zinit.zsh` is missing.
-3. Update the repo:
-  - Check git health (detached HEAD, rebase in progress, etc.).
-  - Fetch from origin.
-  - Compare HEAD to `origin/main` to determine if behind.
-  - Stash local changes if needed, fast-forward from `origin/main`, restore the stash and index.
-4. If new commits were pulled, run `sync.sh --quick --skip-git`.
-5. If no new commits, check if a weekly full update is due (7-day interval).
-  Weekly update runs `sync.sh --repair --skip-git`, zinit plugin updates, and
-   brew/apt upgrade.
+1. Acquire the sync lock before checking for repository changes. If another sync owns the lock, skip this dispatch and leave the weekly deadline unchanged.
+2. Check for new commits and fast-forward the checkout when possible. Preserve local changes.
+3. Run extensive sync when maintenance is due, even if the repository also changed. Otherwise run quick sync after a pull or when Zinit is missing.
+4. Record the time of each successful extensive sync, including manual runs. Failed, offline, and dry runs leave the previous deadline unchanged.
 
-## zinit
+## Zinit
 
-The repository does not store zinit. Sync downloads the latest
-`zdharma-continuum/zinit` GitHub release into
-`${XDG_DATA_HOME:-$HOME/.local/share}/zinit/zinit.git`, and `plugins.zsh` sources
-`zinit.zsh` from that folder.
+Sync installs a standalone Git checkout of Zinit outside the dotfiles repository. Zinit tracks upstream `main`. Standard sync migrates the previous archive installation after validating a staged checkout and saves the original as a sibling backup.
 
-A full sync compares the installed release tag with the latest release and
-replaces the folder when GitHub reports a different tag. A quick sync installs
-zinit only when `zinit.zsh` is missing. zinit downloads and updates its plugins
-in `~/.local/share/zinit/plugins` on its own.
+Quick sync installs Zinit only when missing. Extensive sync runs `zinit update --all` once for Zinit and its plugins. Interactive shells load the existing installation.
 
 ## Notification System
 
@@ -180,9 +167,9 @@ portable find/test expressions.
 
 | Command                         | Purpose                                                                             |
 | ------------------------------- | ----------------------------------------------------------------------------------- |
-| `./sync.sh`                     | Full manual sync (Go `dots sync`)                                            |
-| `./sync.sh --quick --skip-git`  | Re-link and recompile; skips package installs, zinit/nvim updates, and custom tools |
-| `./sync.sh --repair --skip-git` | Deep repair (clean up stale state, reinstall)                                       |
+| `./sync.sh` | Apply configuration and install missing dependencies. |
+| `./sync.sh --quick --skip-git` | Apply configuration and refresh caches without pulling repository changes or upgrading packages. |
+| `./sync.sh --extensive` | Run standard sync, upgrade packages and plugins, and clean up managed state. |
 | `zsh_perf`                      | Inspect the latest startup performance log                                          |
 | `dots perf history`      | Show startup performance history                                                    |
 

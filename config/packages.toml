@@ -106,6 +106,8 @@ brew_specific = [
     "yq",
 ]
 
+brew_pinned_casks = ["google-chrome"]
+
 cargo_packages = []
 
 [[packages.apt_repos]]

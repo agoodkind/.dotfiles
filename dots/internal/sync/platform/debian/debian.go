@@ -3,6 +3,7 @@ package debian
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -21,6 +22,11 @@ import (
 )
 
 const ppaReleaseProbeTimeout = 15 * time.Second
+
+var (
+	errMissingApt           = errors.New("install apt-get before syncing Debian packages")
+	errMissingPackageConfig = errors.New("load the package catalog before syncing Debian packages")
+)
 
 type commandRunner interface {
 	RunWithLogger(
@@ -120,7 +126,9 @@ func (installer *Installer) Supports(host platform.Host) bool {
 
 // Install applies Debian-family sync setup.
 func (installer *Installer) Install(ctx context.Context, request platform.Request) error {
-	_ = request.UseDefaults
+	if request.SkipNetwork {
+		return nil
+	}
 
 	installer.toolchain.EnsureBootstrapPathEntries()
 	common.InfoContext(ctx, request.Logger, "  running Linux bootstrap")
@@ -140,41 +148,38 @@ func (installer *Installer) Install(ctx context.Context, request platform.Reques
 		)
 	}
 
-	if err := installer.installDebianPackages(ctx, request.Host, request.Logger); err != nil {
-		return err
+	var failures error
+
+	for _, install := range []func() error{
+		func() error { return installer.installDebianPackages(ctx, request) },
+		func() error {
+			return installer.ensureMinimumGitVersion(ctx, request.Host, request.Logger)
+		},
+		func() error { return installer.toolchain.InstallRustupIfNeeded(ctx, request.Logger) },
+		func() error { return installer.toolchain.InstallGoToolsIfNeeded(ctx, request.Logger) },
+	} {
+		if err := install(); err != nil {
+			if request.StrictMode {
+				return err
+			}
+
+			failures = errors.Join(failures, err)
+		}
 	}
 
-	if err := installer.ensureMinimumGitVersion(ctx, request.Host, request.Logger); err != nil {
-		return err
-	}
-
-	if err := installer.toolchain.InstallRustupIfNeeded(ctx, request.Logger); err != nil {
-		slog.WarnContext(ctx, "platform/debian: install rustup", "err", err)
-		return fmt.Errorf("install rustup: %w", err)
-	}
-
-	if err := installer.toolchain.InstallGoToolsIfNeeded(ctx, request.Logger); err != nil {
-		slog.WarnContext(ctx, "platform/debian: install Go tools", "err", err)
-		return fmt.Errorf("install Go tools: %w", err)
-	}
-
-	return nil
+	return failures
 }
 
 func (installer *Installer) installUbuntuPPAs(
 	ctx context.Context,
-	host platform.Host,
+	request platform.Request,
 	cfg *catalog.PackageConfig,
-	logger *telemetry.Logger,
-) {
-	if host.Distribution != platform.DistributionUbuntu {
-		return
+) error {
+	if request.Host.Distribution != platform.DistributionUbuntu || len(cfg.UbuntuPPAs) == 0 {
+		return nil
 	}
 
-	if len(cfg.UbuntuPPAs) == 0 {
-		return
-	}
-
+	logger := request.Logger
 	if err := installer.deps.Privileged.Run(
 		ctx,
 		logger,
@@ -182,23 +187,15 @@ func (installer *Installer) installUbuntuPPAs(
 		"install",
 		"-y",
 		"-qq",
+		"--no-upgrade",
 		"software-properties-common",
 	); err != nil {
-		slog.WarnContext(
-			ctx,
-			"installUbuntuPPAs: installing software-properties-common",
-			"err",
-			err,
-		)
-		common.WarnContext(
-			ctx,
-			logger,
-			"  failed to install software-properties-common; skipping PPAs",
-		)
+		slog.WarnContext(ctx, "installing Ubuntu PPA prerequisites", "err", err)
 
-		return
+		return fmt.Errorf("install software-properties-common for Ubuntu PPAs: %w", err)
 	}
 
+	var failures error
 	added := false
 
 	for _, ppa := range cfg.UbuntuPPAs {
@@ -210,6 +207,7 @@ func (installer *Installer) installUbuntuPPAs(
 				"  skipping PPA %s: no release published for this Ubuntu version",
 				ppa,
 			)
+
 			continue
 		}
 
@@ -221,8 +219,11 @@ func (installer *Installer) installUbuntuPPAs(
 			"-y",
 			ppa,
 		); err != nil {
-			slog.WarnContext(ctx, "installUbuntuPPAs: add-apt-repository", "ppa", ppa, "err", err)
-			common.WarnContextf(ctx, logger, "  failed to add PPA %s", ppa)
+			failures = errors.Join(failures, fmt.Errorf("add PPA %s: %w", ppa, err))
+			if request.StrictMode {
+				return failures
+			}
+
 			continue
 		}
 
@@ -237,9 +238,13 @@ func (installer *Installer) installUbuntuPPAs(
 			"update",
 			"-qq",
 		); err != nil {
-			slog.WarnContext(ctx, "installUbuntuPPAs: apt-get update after PPAs", "err", err)
+			slog.WarnContext(ctx, "refreshing apt metadata after adding PPAs", "err", err)
+
+			return errors.Join(failures, fmt.Errorf("apt-get update after adding PPAs: %w", err))
 		}
 	}
+
+	return failures
 }
 
 // ppaPublishesForCurrentRelease reports whether a launchpad PPA publishes a
@@ -358,74 +363,20 @@ func ubuntuReleaseCodename() string {
 
 func (installer *Installer) installDebianPackages(
 	ctx context.Context,
-	host platform.Host,
-	logger *telemetry.Logger,
+	request platform.Request,
 ) error {
-	if !installer.deps.Lookup.HasCommand("apt-get") {
-		return nil
-	}
-
 	cfg := installer.deps.Catalog.PackageConfig()
 	if cfg == nil {
-		return nil
+		return errMissingPackageConfig
 	}
 
-	if err := installer.deps.Privileged.Run(ctx, logger, "apt-get", "update", "-qq"); err != nil {
-		slog.WarnContext(ctx, "running apt-get update", "err", err)
-		return fmt.Errorf("running apt-get update: %w", err)
+	failures := installer.installAptPackages(ctx, request, cfg)
+	if failures != nil && request.StrictMode {
+		return failures
 	}
 
-	installer.installUbuntuPPAs(ctx, host, cfg, logger)
-
-	ooklaRepoReady := installer.installAptRepos(ctx, host, cfg, logger)
-	if ooklaRepoReady {
-		if err := installer.deps.Privileged.Run(
-			ctx,
-			logger,
-			"apt-get",
-			"remove",
-			"-y",
-			"-qq",
-			unofficialSpeedtestCLIPackage,
-		); err != nil {
-			slog.WarnContext(ctx, "removing unofficial speedtest-cli", "err", err)
-			common.WarnContext(
-				ctx,
-				logger,
-				"  failed to remove speedtest-cli before official speedtest install",
-			)
-		}
-	}
-
-	packages := make(map[string]struct{})
-
-	aptPackages := make([]string, 0, len(cfg.CommonPackages)+len(cfg.AptSpecific))
-	for _, item := range append(cfg.CommonPackages, cfg.AptSpecific...) {
-		if isSnapPackage(item, cfg.SnapPackages) {
-			continue
-		}
-
-		if !ooklaRepoReady && item == officialSpeedtestPackage {
-			common.InfoContext(ctx, logger, "  skipping speedtest: Ookla apt repo is unavailable")
-			continue
-		}
-
-		for mapped := range strings.FieldsSeq(aptPackageName(item)) {
-			if _, ok := packages[mapped]; ok {
-				continue
-			}
-
-			packages[mapped] = struct{}{}
-			aptPackages = append(aptPackages, mapped)
-		}
-	}
-
-	if len(aptPackages) > 0 {
-		args := append([]string{aptCommandInstall, "-y", "-qq"}, aptPackages...)
-		if err := installer.deps.Privileged.Run(ctx, logger, "apt-get", args...); err != nil {
-			slog.WarnContext(ctx, "running apt-get install", "err", err)
-			return fmt.Errorf("running apt-get install: %w", err)
-		}
+	if !installer.deps.Lookup.HasCommand("snap") {
+		return failures
 	}
 
 	for _, pkg := range cfg.SnapPackages {
@@ -434,11 +385,210 @@ func (installer *Installer) installDebianPackages(
 			continue
 		}
 
-		if installer.deps.Lookup.HasCommand("snap") {
-			if err := installer.installSnapPackage(ctx, target, logger); err != nil {
-				common.WarnContext(ctx, logger, "  failed to install snap package "+target)
+		if err := installer.installSnapPackage(ctx, target, request.Logger); err != nil {
+			failures = errors.Join(failures, fmt.Errorf("install snap %s: %w", target, err))
+			if request.StrictMode {
+				return failures
 			}
 		}
+	}
+
+	return failures
+}
+
+const dpkgInventoryFormat = "-f=${Package}\\t${db:Status-Status}\\n"
+
+func (installer *Installer) missingAptPackages(
+	ctx context.Context,
+	cfg *catalog.PackageConfig,
+) ([]string, error) {
+	output, err := installer.deps.Commands.OutputWithLoggerAndEnv(
+		ctx,
+		nil,
+		nil,
+		"dpkg-query",
+		"-W",
+		dpkgInventoryFormat,
+	)
+	if err != nil {
+		slog.WarnContext(ctx, "reading installed Debian packages", "err", err)
+
+		return nil, fmt.Errorf("list installed Debian packages: %w", err)
+	}
+
+	seen := make(map[string]bool)
+
+	for line := range strings.SplitSeq(output, "\n") {
+		name, status, ok := strings.Cut(line, "\t")
+		if ok && status == "installed" {
+			seen[name] = true
+		}
+	}
+
+	var missing []string
+
+	for _, item := range slices.Concat(cfg.CommonPackages, cfg.AptSpecific) {
+		if isSnapPackage(item, cfg.SnapPackages) {
+			continue
+		}
+
+		for mapped := range strings.FieldsSeq(aptPackageName(item)) {
+			if !seen[mapped] {
+				missing = append(missing, mapped)
+				seen[mapped] = true
+			}
+		}
+	}
+
+	return missing, nil
+}
+
+func (installer *Installer) installAptPackages(
+	ctx context.Context,
+	request platform.Request,
+	cfg *catalog.PackageConfig,
+) error {
+	if !installer.deps.Lookup.HasCommand("apt-get") {
+		return errMissingApt
+	}
+
+	missing, err := installer.missingAptPackages(ctx, cfg)
+	if err != nil {
+		return err
+	}
+
+	upgrade := request.Extensive && request.Host.Distribution == platform.DistributionUbuntu
+	if len(missing) == 0 && !upgrade {
+		return nil
+	}
+
+	if err := installer.deps.Privileged.Run(
+		ctx,
+		request.Logger,
+		"apt-get",
+		"update",
+		"-qq",
+	); err != nil {
+		slog.WarnContext(ctx, "refreshing apt metadata", "err", err)
+
+		return fmt.Errorf("running apt-get update: %w", err)
+	}
+
+	var failures error
+	if len(missing) > 0 {
+		failures = installer.installAptCatalog(ctx, request, cfg, missing)
+		if request.StrictMode && failures != nil {
+			return failures
+		}
+	}
+
+	if upgrade {
+		failures = errors.Join(failures, installer.upgradeUbuntuPackages(ctx, request.Logger))
+	}
+
+	return failures
+}
+
+func (installer *Installer) installAptCatalog(
+	ctx context.Context,
+	request platform.Request,
+	cfg *catalog.PackageConfig,
+	missing []string,
+) error {
+	failures := installer.installUbuntuPPAs(ctx, request, cfg)
+	if failures != nil && request.StrictMode {
+		return failures
+	}
+
+	ooklaReady, repoErr := installer.installAptRepos(ctx, request, cfg)
+	if repoErr != nil && request.StrictMode {
+		return repoErr
+	}
+
+	installErr := installer.installMissingAptPackages(ctx, request.Logger, missing, ooklaReady)
+
+	failures = errors.Join(failures, repoErr, installErr)
+	if failures != nil {
+		slog.WarnContext(ctx, "installing packages from the apt catalog", "err", failures)
+	}
+
+	return failures
+}
+
+func (installer *Installer) installMissingAptPackages(
+	ctx context.Context,
+	logger *telemetry.Logger,
+	missing []string,
+	ooklaReady bool,
+) error {
+	if slices.Contains(missing, officialSpeedtestPackage) {
+		if !ooklaReady {
+			common.InfoContext(ctx, logger, "  skipping speedtest: Ookla apt repo is unavailable")
+			missing = slices.DeleteFunc(
+				missing,
+				func(pkg string) bool { return pkg == officialSpeedtestPackage },
+			)
+		} else if err := installer.deps.Privileged.Run(
+			ctx,
+			logger,
+			"apt-get",
+			"remove",
+			"-y",
+			"-qq",
+			unofficialSpeedtestCLIPackage,
+		); err != nil {
+			slog.WarnContext(ctx, "removing conflicting speedtest-cli", "err", err)
+
+			return fmt.Errorf("remove conflicting speedtest-cli: %w", err)
+		}
+	}
+
+	if len(missing) == 0 {
+		return nil
+	}
+
+	args := append([]string{aptCommandInstall, "-y", "-qq", "--no-upgrade"}, missing...)
+	if err := installer.deps.Privileged.Run(ctx, logger, "apt-get", args...); err != nil {
+		slog.WarnContext(ctx, "installing missing apt packages", "err", err)
+
+		return fmt.Errorf("running apt-get install: %w", err)
+	}
+
+	return nil
+}
+
+func (installer *Installer) upgradeUbuntuPackages(
+	ctx context.Context,
+	logger *telemetry.Logger,
+) error {
+	if err := installer.deps.Privileged.Run(
+		ctx,
+		logger,
+		"env",
+		"DEBIAN_FRONTEND=noninteractive",
+		"apt-get",
+		"-y",
+		"-o",
+		"Dpkg::Options::=--force-confdef",
+		"-o",
+		"Dpkg::Options::=--force-confold",
+		"dist-upgrade",
+	); err != nil {
+		slog.WarnContext(ctx, "upgrading Ubuntu packages", "err", err)
+
+		return fmt.Errorf("running apt-get dist-upgrade: %w", err)
+	}
+
+	if err := installer.deps.Privileged.Run(
+		ctx,
+		logger,
+		"apt-get",
+		"-y",
+		"autoremove",
+	); err != nil {
+		slog.WarnContext(ctx, "removing unused Ubuntu packages", "err", err)
+
+		return fmt.Errorf("running apt-get autoremove: %w", err)
 	}
 
 	return nil

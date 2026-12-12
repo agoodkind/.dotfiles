@@ -4,6 +4,7 @@ package compilation
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"fmt"
 	"log/slog"
 	"os"
@@ -112,7 +113,18 @@ func NeedsCompile(source string, target string) bool {
 	return sourceInfo.ModTime().After(targetInfo.ModTime())
 }
 
-// RebuildZcompdump removes and regenerates the zsh completion dump file.
+//go:embed completions.zsh
+var completionsScript string
+
+// RebuildZcompdump lets compinit validate the completion cache.
+//
+// Zsh compiles a new dump only when the existing bytecode is stale.
+//
+// Example:
+//
+//	if err := RebuildZcompdump(ctx, dotfiles, logger); err != nil {
+//		return err
+//	}
 func RebuildZcompdump(ctx context.Context, dotfiles string, logger *telemetry.Logger) error {
 	slog.InfoContext(ctx, "compilation: RebuildZcompdump")
 	homeDir, err := os.UserHomeDir()
@@ -123,19 +135,20 @@ func RebuildZcompdump(ctx context.Context, dotfiles string, logger *telemetry.Lo
 	}
 
 	zcompdump := filepath.Join(homeDir, ".zcompdump")
-	_ = os.RemoveAll(filepath.Clean(zcompdump))
 	if !runner.HasCommand("zsh") {
 		return nil
 	}
 
 	fpath := filepath.Join(dotfiles, "zshrc", "completions")
-	autoloadCmd := fmt.Sprintf("fpath=(\"%s\" $fpath)\nautoload -Uz compinit\n", fpath)
 	if err := cmdexec.RunWithLogger(
 		ctx,
 		logger,
 		"zsh",
-		"-c",
-		autoloadCmd+"compinit -d "+zcompdump+"\nzcompile "+zcompdump+"\n",
+		"-fc",
+		completionsScript,
+		"completions.zsh",
+		fpath,
+		zcompdump,
 	); err != nil {
 		slog.ErrorContext(ctx, "rebuild zsh completions", "err", err)
 
