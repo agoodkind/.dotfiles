@@ -85,25 +85,24 @@ If linked context is unavailable, do not invent motivation. Draft from the branc
 
 ## Step 4: Draft The Title
 
-Use this title format:
+Write the title around the problem, request, or workflow reviewers already know. Use terms from the original ticket, incident, discussion, or investigation when they accurately identify the change.
 
-```text
-[TICKET-12345] Direct statement of what changed
-```
+When a ticket exists, put its ID in square brackets before the title. Otherwise, omit both the prefix and the `Ticket:` line. Do not use `[NO TICKET]` or another placeholder. Use backticks only around code symbols.
 
-Rules:
+Start the title itself with an imperative verb. For a bug fix, state what fails and under what conditions. For a new capability, state what the change enables and for whom. Include the affected system or workflow when that helps reviewers recognize the work.
 
-- Start with the ticket in square brackets when a ticket exists.
-- For a small ad-hoc, out-of-scope, or untracked change with no ticket, omit both the title prefix and the `Ticket:` line. Do not use `[NO TICKET]` or another placeholder.
-- State what changed, not why it matters.
-- Keep the title specific to the behavior, surface area, or system.
-- Use backticks only around code symbols. Leave plain prose unwrapped.
+When a larger investigation uncovers a separate problem, identify the specific problem this PR fixes. Explain how the investigation uncovered that problem in `Background`.
 
-Examples:
+Include implementation details in the title when reviewers already understand the work in those terms. Otherwise, explain the implementation in `Changes`.
 
-- `[AGENCY-11267] Add plaid relink URL for server-driven relink`
-- `[AGENCY-11193] Fix consent screen freeze in ExternalAccountLinking`
-- `Expand dependabot auto-merge for dev dependencies` // (no ticket)
+Reviewers familiar with the issue should recognize the PR from its title alone. Other reviewers should still understand what the PR addresses.
+
+| Too broad or focused on implementation | Title reviewers can recognize |
+| --- | --- |
+| [ACME-241] Update form state handling | [ACME-241] Fix lost profile edits after failed saves |
+| Add pagination to order exports | Fix missing orders in CSV exports over 100 rows |
+| Fix warehouse outage | Fix missing orders in CSV exports over 100 rows |
+| Add a backorder flag | Let customers backorder products at participating stores |
 
 ## Step 5: Draft The Body
 
@@ -213,7 +212,7 @@ Adapt these fictional examples to the current PR's behavior and replace placehol
 ### Problem Before Change
 
 ```markdown
-Title: [ACME-241] Preserve profile edits when saving fails
+Title: [ACME-241] Fix lost profile edits after failed saves
 
 - Ticket: [ACME-241](https://example.com/issues/ACME-241)
 - Artifact: [Failed profile save](https://example.com/artifacts/profile-save-failure)
@@ -231,7 +230,7 @@ This PR preserves unsaved edits and displays an error beside Save so users can r
 ### Discovery during another investigation
 
 ```markdown
-Title: Include all matching orders in CSV exports
+Title: Fix missing orders in CSV exports over 100 rows
 
 ### Background
 
@@ -274,7 +273,7 @@ This PR publishes each committed account change with its reason, changed fields,
 
 ```markdown
 <!-- This scenario and its ticket and design links are fictional. The OpenTofu links are official documentation. -->
-Title: [ACME-420] Add declarative service resources
+Title: [ACME-420] Show service configuration changes in `tofu plan`
 
 ### Problem
 
@@ -294,7 +293,7 @@ This PR adds service resources that read configuration during [OpenTofu planning
 
 ```markdown
 <!-- This example uses fictional behavior and placeholder links. -->
-Title: [ACME-310] Update PR skill workflow for existing PR state
+Title: [ACME-310] Prevent unwanted edits to PR descriptions during review
 
 - Ticket: [ACME-310](https://example.com/issues/ACME-310)
 - Related: [Report of an unwanted description edit](https://example.com/reports/pr-description-edit)
@@ -376,7 +375,7 @@ This table explains the user consequence. It does not list the changed screens, 
 
 ```markdown
 <!-- This example uses fictional behavior and placeholder links. -->
-Title: [ACME-218] Publish warehouse inventory changes
+Title: [ACME-218] Let warehouse displays receive stock updates between polls
 
 - Ticket: [ACME-218](https://example.com/issues/ACME-218)
 - Design: [Inventory event contract](https://example.com/design/inventory-events)
@@ -399,7 +398,7 @@ This table defines the boundary reviewers must validate. It does not repeat publ
 ### Search timings
 
 ```markdown
-Title: Share category information across searches
+Title: Avoid repeated category lookups during product searches
 
 ### Problem
 
@@ -421,7 +420,7 @@ In staging, we timed identical searches against the same catalog before and afte
 ### Restoring hourly checks
 
 ```markdown
-Title: Send restock notifications when inventory changes
+Title: Fix delayed restock notifications
 
 ### Problem
 
@@ -437,7 +436,7 @@ To restore hourly inventory checks, operators can set `RESTOCK_NOTIFICATION_MODE
 ### Order of operations
 
 ````markdown
-Title: Generate thumbnails after confirming photo uploads
+Title: Fix timeouts when uploading large photos
 
 ### Problem
 
@@ -458,7 +457,7 @@ flowchart LR
 ### Delivery tradeoff
 
 ```markdown
-Title: Stop automatic retries after an interrupted confirmation email
+Title: Prevent duplicate order confirmations after connection failures
 
 ### Problem
 
@@ -474,7 +473,7 @@ Customers may miss a confirmation if a connection fails before delivery. Support
 ### Conditional behavior
 
 ```markdown
-Title: Allow backorders at participating stores
+Title: Let customers backorder products at participating stores
 
 ### New feature
 
