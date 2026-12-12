@@ -54,10 +54,8 @@ type ToolDeclaration struct {
 	Destinations []string `toml:"destinations"`
 	// Platforms restricts installation to the listed GOOS values. Empty means all platforms.
 	Platforms []string `toml:"platforms"`
-	// ScriptURL is the URL of the install script (used when InstallMethod is "script").
-	ScriptURL string `toml:"script_url"`
-	// ScriptArgs are extra arguments passed to the install script after the script path.
-	ScriptArgs []string `toml:"script_args"`
+	// ManPages installs section 1 manuals from the release archive.
+	ManPages bool `toml:"man_pages"`
 	// ArchiveExt is the file extension of the release asset (e.g. ".tar.gz", ".zip", ".gz", ".deb").
 	ArchiveExt string `toml:"archive_ext"`
 	// OSDarwin is the OS tag embedded in the release asset filename when running on macOS.

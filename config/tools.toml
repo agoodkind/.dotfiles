@@ -28,9 +28,13 @@ destinations = [".agents/skills", ".claude/skills"]
 id = "zoxide"
 bin = "zoxide"
 repo = "ajeetdsouza/zoxide"
-install_method = "script"
+install_method = "github-release"
 platforms = ["linux"]
-script_url = "https://raw.githubusercontent.com/ajeetdsouza/zoxide/main/install.sh"
+os_linux = "unknown-linux-musl"
+arch_amd64 = "x86_64"
+arch_arm64 = "aarch64"
+archive_ext = ".tar.gz"
+man_pages = true
 
 [[tool]]
 id = "async-cmd"
