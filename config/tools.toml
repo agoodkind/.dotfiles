@@ -114,17 +114,6 @@ arch_arm64 = "arm64"
 archive_ext = ".tar.gz"
 
 [[tool]]
-id = "xh"
-bin = "xh"
-repo = "ducaale/xh"
-install_method = "github-release"
-os_darwin = "apple-darwin"
-os_linux = "unknown-linux-musl"
-arch_amd64 = "x86_64"
-arch_arm64 = "aarch64"
-archive_ext = ".tar.gz"
-
-[[tool]]
 id = "cloudflare-speed-cli"
 bin = "cloudflare-speed-cli"
 repo = "kavehtehrani/cloudflare-speed-cli"
