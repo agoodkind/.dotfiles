@@ -204,8 +204,9 @@ func launchWorkers(
 	}
 }
 
+var errInterrupted = errors.New("interrupted")
+
 func drainActiveWorkers(
-	dispatchCtx context.Context,
 	ctx context.Context,
 	sigCh <-chan os.Signal,
 	workerDone <-chan workerOutcome,
@@ -213,55 +214,30 @@ func drainActiveWorkers(
 	cancel context.CancelFunc,
 	dispatchLogger *telemetry.Logger,
 ) error {
+	var failures []error
+
 	for active > 0 {
 		select {
-		case <-dispatchCtx.Done():
-			for active > 0 {
-				result := <-workerDone
-				if result.err != nil {
-					dispatchLogger.WarnContextWithErr(
-						ctx,
-						fmt.Sprintf("WARN: %s exited", result.name),
-						result.err,
-					)
-				}
-
-				active--
-			}
-
-			if ctx.Err() != nil {
-				slog.WarnContext(ctx, "dispatch: context cancelled after drain")
-				return fmt.Errorf("context cancelled: %w", ctx.Err())
-			}
-
-			return nil
 		case <-sigCh:
 			cancel()
-
-			for active > 0 {
-				result := <-workerDone
-				if result.err != nil {
-					dispatchLogger.WarnContextWithErr(
-						ctx,
-						fmt.Sprintf("WARN: %s exited", result.name),
-						result.err,
-					)
-				}
-
-				active--
-			}
-
-			return fmt.Errorf("interrupted")
+			sigCh = nil
+			failures = append(failures, errInterrupted)
 		case result := <-workerDone:
 			if result.err != nil {
 				dispatchLogger.WarnContextWithErr(ctx, "WARN: "+result.name, result.err)
+				failures = append(failures, fmt.Errorf("%s: %w", result.name, result.err))
 			}
 
 			active--
 		}
 	}
 
-	return nil
+	if ctx.Err() != nil {
+		slog.WarnContext(ctx, "dispatch: context cancelled after drain")
+		failures = append(failures, fmt.Errorf("context cancelled: %w", ctx.Err()))
+	}
+
+	return errors.Join(failures...)
 }
 
 // RunWorkers acquires a dispatch lock, builds the worker list, and runs each
@@ -351,15 +327,7 @@ func RunWorkers(ctx context.Context, selectedWorkers []string) error {
 	logWorkersStart(ctx, workers, dispatchLogger)
 	launchWorkers(dispatchCtx, dotfiles, workers, workerDone)
 
-	return drainActiveWorkers(
-		dispatchCtx,
-		ctx,
-		sigCh,
-		workerDone,
-		len(workers),
-		cancel,
-		dispatchLogger,
-	)
+	return drainActiveWorkers(ctx, sigCh, workerDone, len(workers), cancel, dispatchLogger)
 }
 
 func selectedWorkerSet(selectedWorkers []string) map[string]bool {
