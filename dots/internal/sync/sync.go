@@ -60,18 +60,21 @@ func Run(ctx context.Context, options Options) error {
 	return run(ctx, options, nil)
 }
 
-type schedule func(context.Context) (Mode, bool, error)
+type schedule func(context.Context) (Mode, string, error)
 
 // RunScheduled chooses work after acquiring the sync lock.
 //
-// The scheduler checks for new commits and decides whether maintenance is due.
+// An empty revision tells sync to skip this run.
 //
 // Example:
 //
 //	if err := sync.RunScheduled(ctx, selectWork); err != nil {
 //		return err
 //	}
-func RunScheduled(ctx context.Context, selectWork func(context.Context) (Mode, bool, error)) error {
+func RunScheduled(
+	ctx context.Context,
+	selectWork func(context.Context) (Mode, string, error),
+) error {
 	var options Options
 	options.SkipGit = true
 	options.SkipCursorSync = true
@@ -104,22 +107,24 @@ func run(ctx context.Context, options Options, selectWork schedule) error {
 
 	notify := newNotifier(ctx, logger, logPath)
 	layout, worktree := forceWorktreeDryRun(ctx, dotfiles, &options, logger)
+	var revision string
 	if selectWork != nil && !options.DryRun {
-		mode, needed, selectErr := selectWork(ctx)
+		mode, selectedRevision, selectErr := selectWork(ctx)
 		if selectErr != nil {
 			notify("error", "Could not schedule sync: "+selectErr.Error())
 			return selectErr
 		}
 
-		if !needed {
+		if selectedRevision == "" {
 			return nil
 		}
 
 		options.Mode = mode
+		revision = selectedRevision
 	}
 
 	logger.InfoContext(ctx, "Dotfiles sync started")
-	err = execute(ctx, options, dotfiles, logger, runSteps, recordCompletion)
+	err = execute(ctx, options, dotfiles, logger, runSteps, revision)
 	if err != nil {
 		logger.ErrorContextWithErr(ctx, "Sync failed", err)
 		notify("error", "Sync failed: "+strings.ReplaceAll(err.Error(), "\n", ". "))
@@ -160,7 +165,7 @@ func execute(
 	dotfiles string,
 	logger *telemetry.Logger,
 	steps func(Options, string, *telemetry.Logger, syncStep) error,
-	record func(string) error,
+	revision string,
 ) error {
 	var failures []error
 	step := func(name string, critical bool, fn func(context.Context) error) error {
@@ -187,6 +192,31 @@ func execute(
 
 		return nil
 	}
+	if revision == "" {
+		if err := step(
+			"Updating git repo",
+			true,
+			func(ctx context.Context) error {
+				head, err := repository.UpdateGitRepoSync(
+					ctx,
+					options.SkipGit || options.SkipNetwork,
+					logger,
+				)
+				if err != nil {
+					slog.ErrorContext(ctx, "updating dotfiles", "err", err)
+
+					return fmt.Errorf("updating dotfiles: %w", err)
+				}
+
+				revision = head
+
+				return nil
+			},
+		); err != nil {
+			return err
+		}
+	}
+
 	if err := steps(options, dotfiles, logger, step); err != nil {
 		return err
 	}
@@ -195,11 +225,7 @@ func execute(
 		return err
 	}
 
-	if options.Mode == Extensive && !options.DryRun && !options.SkipNetwork {
-		return record(weeklyMarker(dotfiles))
-	}
-
-	return nil
+	return recordCompletion(options, dotfiles, revision)
 }
 
 func runSteps(options Options, dotfiles string, logger *telemetry.Logger, step syncStep) error {
@@ -345,16 +371,6 @@ func acquireSyncLock(ctx context.Context, logger *telemetry.Logger) (*os.File, i
 type syncStep = func(string, bool, func(context.Context) error) error
 
 func runLinkSteps(options Options, dotfiles string, logger *telemetry.Logger, step syncStep) error {
-	if err := step(
-		"Updating git repo",
-		true,
-		func(ctx context.Context) error {
-			return repository.UpdateGitRepoSync(ctx, options.SkipGit || options.SkipNetwork, logger)
-		},
-	); err != nil {
-		return err
-	}
-
 	if err := step(
 		"Cleaning zinit completions",
 		false,

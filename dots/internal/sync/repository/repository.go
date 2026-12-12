@@ -83,28 +83,29 @@ func UpdateRepo(
 			return false, "", "", fmt.Errorf("running git rev-parse HEAD: %w", postErr)
 		}
 
-		if strings.TrimSpace(preSHA) != strings.TrimSpace(postSHA) {
-			return true, strings.TrimSpace(preSHA), strings.TrimSpace(postSHA), nil
-		}
-
-		return false, "", "", nil
+		oldSHA = strings.TrimSpace(preSHA)
+		newSHA = strings.TrimSpace(postSHA)
 	}
 
-	return true, oldSHA, newSHA, nil
+	return oldSHA != newSHA, oldSHA, newSHA, nil
 }
 
-// UpdateGitRepoSync fetches the dotfiles repository unless skipGit is true.
-func UpdateGitRepoSync(ctx context.Context, skipGit bool, logger *telemetry.Logger) error {
+// UpdateGitRepoSync returns the updated revision or skips Git.
+func UpdateGitRepoSync(
+	ctx context.Context,
+	skipGit bool,
+	logger *telemetry.Logger,
+) (string, error) {
 	if skipGit {
-		return nil
+		return "", nil
 	}
 
-	pulled, _, _, err := UpdateRepo(ctx, os.Getenv(dotfilesEnvKey), logger)
+	pulled, _, revision, err := UpdateRepo(ctx, os.Getenv(dotfilesEnvKey), logger)
 	if pulled {
 		slog.DebugContext(ctx, "repository: synced")
 	}
 
-	return err
+	return revision, err
 }
 
 func runDotfilesUpdate(

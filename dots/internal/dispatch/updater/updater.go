@@ -39,32 +39,37 @@ func Run(
 ) error {
 	err := syncer.RunScheduled(
 		ctx,
-		func(ctx context.Context) (syncer.Mode, bool, error) {
+		func(ctx context.Context) (syncer.Mode, string, error) {
 			if !hasInternet(ctx) {
 				dispatchLogger.InfoContext(ctx, "Skipping background sync while offline")
-				return syncer.Quick, false, nil
+				return syncer.Quick, "", nil
 			}
 
-			pulled, _, _, err := repository.UpdateRepo(ctx, dotfiles, dispatchLogger)
+			_, _, revision, err := repository.UpdateRepo(ctx, dotfiles, dispatchLogger)
 			if err != nil {
 				slog.WarnContext(ctx, "updating dotfiles", "err", err)
 
-				return syncer.Quick, false, fmt.Errorf("updating dotfiles: %w", err)
+				return syncer.Quick, "", fmt.Errorf("updating dotfiles: %w", err)
 			}
 
 			due, err := needsWeeklyUpdate(weeklyMarkerPath, weeklyHours)
 			if err != nil {
-				return syncer.Quick, false, err
+				return syncer.Quick, "", err
 			}
 
-			mode, needed := selectMode(pulled, due, util.ZinitDir())
+			pending, err := syncer.NeedsSync(revision)
+			if err != nil {
+				return syncer.Quick, "", fmt.Errorf("checking sync status: %w", err)
+			}
+
+			mode, needed := selectMode(pending, due, util.ZinitDir())
 			if !needed {
 				dispatchLogger.InfoContext(
 					ctx,
 					"Dotfiles are current and weekly maintenance is not due",
 				)
 
-				return mode, false, nil
+				return mode, "", nil
 			}
 
 			status := "sync"
@@ -80,13 +85,13 @@ func Run(
 				); err != nil {
 					slog.WarnContext(ctx, "writing sync status", "err", err)
 
-					return mode, false, fmt.Errorf("writing sync status: %w", err)
+					return mode, "", fmt.Errorf("writing sync status: %w", err)
 				}
 			}
 
 			dispatchLogger.InfoContext(ctx, "Starting background "+status)
 
-			return mode, true, nil
+			return mode, revision, nil
 		},
 	)
 
@@ -104,14 +109,14 @@ func Run(
 	return nil
 }
 
-func selectMode(pulled, due bool, zinitDir string) (syncer.Mode, bool) {
+func selectMode(pending, due bool, zinitDir string) (syncer.Mode, bool) {
 	if due {
 		return syncer.Extensive, true
 	}
 
 	_, err := os.Stat(filepath.Join(zinitDir, "zinit.zsh"))
 
-	return syncer.Quick, pulled || err != nil
+	return syncer.Quick, pending || err != nil
 }
 
 func needsWeeklyUpdate(marker string, hours int64) (bool, error) {

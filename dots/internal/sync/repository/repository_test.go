@@ -57,7 +57,7 @@ func TestUpdateGitRepoSyncRequiresSkipGitForDetachedHead(t *testing.T) {
 	runGit(t, repoRoot, "checkout", "--detach", headSHA)
 	t.Setenv("DOTDOTFILES", repoRoot)
 
-	err := UpdateGitRepoSync(context.Background(), false, nil)
+	_, err := UpdateGitRepoSync(context.Background(), false, nil)
 	if err == nil {
 		t.Fatal("UpdateGitRepoSync(skipGit=false) returned nil, want detached HEAD error")
 	}
@@ -66,7 +66,7 @@ func TestUpdateGitRepoSyncRequiresSkipGitForDetachedHead(t *testing.T) {
 		t.Fatalf("UpdateGitRepoSync(skipGit=false) error = %v, want detached HEAD", err)
 	}
 
-	if err := UpdateGitRepoSync(context.Background(), true, nil); err != nil {
+	if _, err := UpdateGitRepoSync(context.Background(), true, nil); err != nil {
 		t.Fatalf("UpdateGitRepoSync(skipGit=true) returned error: %v", err)
 	}
 }
@@ -135,9 +135,15 @@ func newTestLogger(t *testing.T) *telemetry.Logger {
 
 func updateRepoForTest(t *testing.T, repository string, logger *telemetry.Logger, wantPulled bool) {
 	t.Helper()
-	pulled, _, _, err := UpdateRepo(context.Background(), repository, logger)
+	pulled, _, revision, err := UpdateRepo(context.Background(), repository, logger)
 	if err != nil {
 		t.Fatalf("UpdateRepo: %v", err)
+	}
+
+	if head := strings.TrimSpace(
+		runGitOutput(t, repository, "rev-parse", "HEAD"),
+	); revision != head {
+		t.Fatalf("UpdateRepo returned %q, want HEAD %q", revision, head)
 	}
 
 	if pulled != wantPulled {

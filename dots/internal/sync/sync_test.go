@@ -53,10 +53,10 @@ func TestRunExitsWhenSyncLockIsHeld(t *testing.T) {
 
 	err = RunScheduled(
 		t.Context(),
-		func(context.Context) (Mode, bool, error) {
+		func(context.Context) (Mode, string, error) {
 			t.Fatal("scheduler attempted an update before acquiring the lock")
 
-			return Extensive, true, nil
+			return Extensive, "new", nil
 		},
 	)
 	if !errors.Is(err, ErrSyncAlreadyRunning) {
@@ -126,7 +126,8 @@ func TestSyncModesChooseMaintenance(t *testing.T) {
 	}
 }
 
-func TestOnlyCompleteExtensiveSyncRecordsMaintenance(t *testing.T) {
+func TestSyncRecordsAppliedRevisionAndWeeklyMaintenance(t *testing.T) {
+	t.Setenv("DOTFILES_CONFIG_DIR", filepath.Join("..", "..", "..", "config"))
 	dir := t.TempDir()
 	logger, err := telemetry.NewLogger(filepath.Join(dir, "test.log"))
 	if err != nil {
@@ -143,6 +144,7 @@ func TestOnlyCompleteExtensiveSyncRecordsMaintenance(t *testing.T) {
 		wantSteps  int
 	}{
 		{"quick", Options{Mode: Quick}, nil, false, 2},
+		{"failed quick", Options{Mode: Quick}, failure, false, 2},
 		{"standard", Options{}, nil, false, 2},
 		{"offline", Options{Mode: Extensive, SkipNetwork: true}, nil, false, 2},
 		{"dry", Options{Mode: Extensive, DryRun: true}, nil, false, 0},
@@ -177,19 +179,26 @@ func TestOnlyCompleteExtensiveSyncRecordsMaintenance(t *testing.T) {
 						},
 					)
 				}
-				marker := filepath.Join(t.TempDir(), "weekly_update")
-				err := execute(
-					t.Context(),
-					test.options,
-					dir,
-					logger,
-					steps,
-					func(string) error {
-						return recordCompletion(marker)
-					},
-				)
+				t.Setenv("XDG_CACHE_HOME", t.TempDir())
+				if err := writeMarker(revisionMarker(), "previous"); err != nil {
+					t.Fatal(err)
+				}
+
+				marker := weeklyMarker(dir)
+				err := execute(t.Context(), test.options, dir, logger, steps, "new")
 				if !errors.Is(err, test.stepErr) || ran != test.wantSteps {
 					t.Fatalf("ran %d steps, got %v", ran, err)
+				}
+
+				pending, readErr := NeedsSync("new")
+				wantRetry := test.stepErr != nil || test.options.DryRun || test.options.SkipNetwork
+				if readErr != nil || pending != wantRetry {
+					t.Fatalf("retry = %v, want %v, error %v", pending, wantRetry, readErr)
+				}
+
+				if previousPending, err := NeedsSync("previous"); err != nil ||
+					previousPending == wantRetry {
+					t.Fatalf("previous revision pending = %v, error %v", previousPending, err)
 				}
 
 				_, statErr := os.Stat(marker)

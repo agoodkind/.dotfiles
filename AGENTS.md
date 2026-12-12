@@ -63,7 +63,7 @@ prevented by the dispatch lock, see Background Dispatch above):
 
 1. Acquire the sync lock before checking for repository changes. If another sync owns the lock, skip this dispatch and leave the weekly deadline unchanged.
 2. Check for new commits and fast-forward the checkout when possible. Preserve local changes.
-3. Run extensive sync when maintenance is due, even if the repository also changed. Otherwise run quick sync after a pull or when Zinit is missing.
+3. Run extensive sync when maintenance is due, even if the repository also changed. Otherwise run quick sync when the checkout differs from the last successfully applied commit, when sync has not recorded a commit yet, or when Zinit is missing.
 4. Record the time of each successful extensive sync, including manual runs. Failed, offline, and dry runs leave the previous deadline unchanged.
 
 ## Zinit

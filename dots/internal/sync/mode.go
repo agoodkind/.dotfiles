@@ -58,7 +58,54 @@ func weeklyMarker(dotfiles string) string {
 	return util.ResolveConfigPath(catalog.DefaultDispatchConfig().WeeklyUpdateMarker, dotfiles)
 }
 
-func recordCompletion(path string) error {
+func revisionMarker() string {
+	return util.ResolveConfigPath("${XDG_CACHE_HOME}/dotfiles/applied_revision", "")
+}
+
+// NeedsSync checks whether the checkout requires a sync.
+//
+// A missing record triggers a sync on the first login.
+//
+// Example:
+//
+//	pending, err := NeedsSync(revision)
+//	if err != nil {
+//		return err
+//	}
+func NeedsSync(revision string) (bool, error) {
+	data, err := os.ReadFile(filepath.Clean(revisionMarker()))
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+
+	if err != nil {
+		slog.Error("reading applied revision", "err", err)
+
+		return false, fmt.Errorf("reading applied revision: %w", err)
+	}
+
+	return string(data) != revision, nil
+}
+
+func recordCompletion(options Options, dotfiles, revision string) error {
+	if options.DryRun || options.SkipNetwork {
+		return nil
+	}
+
+	if revision != "" && !options.SkipCorpusSync {
+		if err := writeMarker(revisionMarker(), revision); err != nil {
+			return err
+		}
+	}
+
+	if options.Mode == Extensive {
+		return writeMarker(weeklyMarker(dotfiles), strconv.FormatInt(clock.Now().Unix(), 10))
+	}
+
+	return nil
+}
+
+func writeMarker(path, value string) error {
 	if path == "" {
 		return errMissingMarker
 	}
@@ -67,25 +114,25 @@ func recordCompletion(path string) error {
 		return fmt.Errorf("creating marker directory: %w", err)
 	}
 
-	file, err := os.CreateTemp(filepath.Dir(path), ".weekly-update-*")
+	file, err := os.CreateTemp(filepath.Dir(path), ".sync-marker-*")
 	if err != nil {
-		slog.Error("creating weekly marker", "err", err)
+		slog.Error("creating sync marker", "err", err)
 
-		return fmt.Errorf("creating weekly marker: %w", err)
+		return fmt.Errorf("creating sync marker: %w", err)
 	}
 	defer os.Remove(file.Name())
 
-	_, writeErr := file.WriteString(strconv.FormatInt(clock.Now().Unix(), 10))
+	_, writeErr := file.WriteString(value)
 	if err := errors.Join(writeErr, file.Close()); err != nil {
-		slog.Error("writing weekly marker", "err", err)
+		slog.Error("writing sync marker", "err", err)
 
-		return fmt.Errorf("writing weekly marker: %w", err)
+		return fmt.Errorf("writing sync marker: %w", err)
 	}
 
 	if err := os.Rename(file.Name(), filepath.Clean(path)); err != nil {
-		slog.Error("recording extensive sync completion", "err", err)
+		slog.Error("recording sync completion", "err", err)
 
-		return fmt.Errorf("recording extensive sync completion: %w", err)
+		return fmt.Errorf("recording sync completion: %w", err)
 	}
 
 	return nil
