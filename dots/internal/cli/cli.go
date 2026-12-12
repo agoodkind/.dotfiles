@@ -9,7 +9,6 @@ import (
 	"github.com/spf13/cobra"
 
 	syncer "goodkind.io/.dotfiles/internal/sync"
-	"goodkind.io/.dotfiles/internal/telemetry"
 )
 
 const (
@@ -29,8 +28,6 @@ const (
 //
 //	os.Exit(cli.Main())
 func Main() int {
-	telemetry.ConfigureDefaultSlogFromEnv()
-
 	return Run(os.Args[1:])
 }
 

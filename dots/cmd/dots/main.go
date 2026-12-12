@@ -6,9 +6,11 @@ import (
 	"os"
 
 	"goodkind.io/.dotfiles/internal/cli"
+	"goodkind.io/.dotfiles/internal/telemetry"
 )
 
 func main() {
-	slog.Debug("starting dots")
+	telemetry.ConfigureDefaultSlogFromEnv()
+	slog.Debug("dots debug logging enabled")
 	os.Exit(cli.Main())
 }
