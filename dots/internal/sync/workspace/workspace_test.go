@@ -1,11 +1,7 @@
 package workspace
 
 import (
-	"archive/tar"
-	"compress/gzip"
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"os/user"
@@ -17,7 +13,6 @@ import (
 	"testing"
 
 	"goodkind.io/.dotfiles/internal/telemetry"
-	"goodkind.io/.dotfiles/internal/util"
 )
 
 func TestParseBrewPermissionDeniedPaths(t *testing.T) {
@@ -144,89 +139,6 @@ func TestRestoreOwnershipChainsRepairsChainOnly(t *testing.T) {
 	}
 }
 
-func TestZinitUpdateScriptIgnoresUpdateExitAfterCleanVerification(t *testing.T) {
-	if _, err := exec.LookPath("zsh"); err != nil {
-		t.Skip("zsh is not available")
-	}
-
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git is not available")
-	}
-
-	tempDir := t.TempDir()
-	pluginsDir := filepath.Join(tempDir, "plugins")
-	pluginDir := filepath.Join(pluginsDir, "zsh-users---zsh-completions")
-	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
-		t.Fatalf("creating fake plugin dir: %v", err)
-	}
-
-	initCmd := exec.Command("git", "-C", pluginDir, "init")
-	if output, err := initCmd.CombinedOutput(); err != nil {
-		t.Fatalf("initializing fake plugin repo: %v\n%s", err, output)
-	}
-
-	zinitPath := filepath.Join(tempDir, "zinit.zsh")
-	zinitStub := fmt.Sprintf(
-		`
-typeset -gA ZINIT
-ZINIT[PLUGINS_DIR]=%q
-
-zinit() {
-    case "$1" in
-        update)
-            if [[ "$2" = --all && "$3" = --quiet ]]; then
-                return 1
-            fi
-            ;;
-        compile)
-            if [[ "$2" = --all ]]; then
-                setopt NO_GLOB
-                return 0
-            fi
-            ;;
-    esac
-    printf "unexpected zinit call: %%s\n" "$*"
-    return 2
-}
-`,
-		pluginsDir,
-	)
-	if err := os.WriteFile(zinitPath, []byte(zinitStub), 0o644); err != nil {
-		t.Fatalf("writing fake zinit init file: %v", err)
-	}
-
-	cmd := exec.Command("zsh", "-c", zinitUpdateScript, "zsh", zinitPath)
-	output, err := cmd.CombinedOutput()
-	outputText := string(output)
-	if err != nil {
-		t.Fatalf("running zinit update script: %v\n%s", err, outputText)
-	}
-
-	requiredOutput := []string{
-		"[zinit-update-exit: 1]",
-		"[zinit-compile-exit: 0]",
-		"[zinit-plugins-dir: " + pluginsDir + "]",
-	}
-	for _, fragment := range requiredOutput {
-		if !strings.Contains(outputText, fragment) {
-			t.Fatalf("zinit update script output missing %q:\n%s", fragment, outputText)
-		}
-	}
-
-	if err := verifyZinitPlugins(context.Background(), pluginsDir, nil); err != nil {
-		t.Fatalf("verifying zinit plugins: %v", err)
-	}
-
-	updateExitCode, ok := zinitUpdateExitFromOutput(outputText)
-	if !ok {
-		t.Fatalf("zinit update script output missing parsed update exit:\n%s", outputText)
-	}
-
-	if updateExitCode != 1 {
-		t.Fatalf("zinitUpdateExitFromOutput() = %d, want 1", updateExitCode)
-	}
-}
-
 func TestVerifyZinitPluginsDetectsDetachedHead(t *testing.T) {
 	pluginsDir := t.TempDir()
 	pluginGitDir := filepath.Join(pluginsDir, "zsh-users---zsh-completions", ".git")
@@ -281,132 +193,7 @@ func TestZinitUpdateScriptAgainstInstalledZinit(t *testing.T) {
 		t.Skip("set DOTFILES_RUN_REAL_ZINIT_TEST=1 to run against installed zinit")
 	}
 
-	if _, err := exec.LookPath("zsh"); err != nil {
-		t.Skip("zsh is not available")
+	if err := UpdateZinitPlugins(t.Context(), nil); err != nil {
+		t.Fatal(err)
 	}
-
-	zinitPath := filepath.Join(util.ZinitDir(), "zinit.zsh")
-	if _, err := os.Stat(zinitPath); err != nil {
-		t.Fatalf("checking installed zinit init file: %v", err)
-	}
-
-	cmd := exec.Command("zsh", "-c", zinitUpdateScript, "zsh", zinitPath)
-	output, err := cmd.CombinedOutput()
-	outputText := string(output)
-	if err != nil {
-		t.Fatalf("running installed zinit update script: %v\n%s", err, outputText)
-	}
-
-	pluginsDir, ok := zinitMarkerValue(outputText, "zinit-plugins-dir")
-	if !ok {
-		t.Fatalf("installed zinit update script did not report plugins dir:\n%s", outputText)
-	}
-
-	if err := verifyZinitPlugins(context.Background(), pluginsDir, nil); err != nil {
-		t.Fatalf("verifying installed zinit plugins: %v\n%s", err, outputText)
-	}
-}
-
-func TestInstallZinitArchiveReplacesPreviousInstall(t *testing.T) {
-	tempDir := t.TempDir()
-	archivePath := writeSourceArchive(
-		t,
-		tempDir,
-		map[string]string{
-			"zinit-3.17.1/zinit.zsh":    "# zinit 3.17.1\n",
-			"zinit-3.17.1/doc/zinit.1":  "manual\n",
-			"zinit-3.17.1/share/rc.zsh": "# rc\n",
-		},
-	)
-
-	zinitDir := filepath.Join(tempDir, "zinit", "zinit.git")
-	if err := os.MkdirAll(zinitDir, 0o755); err != nil {
-		t.Fatalf("creating previous install: %v", err)
-	}
-
-	stalePath := filepath.Join(zinitDir, "removed-in-3.17.1.zsh")
-	if err := os.WriteFile(stalePath, []byte("old\n"), 0o644); err != nil {
-		t.Fatalf("writing previous install file: %v", err)
-	}
-
-	if err := installZinitArchive(archivePath, zinitDir, "v3.17.1"); err != nil {
-		t.Fatalf("installZinitArchive() error = %v", err)
-	}
-
-	script, err := os.ReadFile(filepath.Join(zinitDir, "zinit.zsh"))
-	if err != nil || string(script) != "# zinit 3.17.1\n" {
-		t.Fatalf("installed zinit.zsh = %q, %v; want the release file", script, err)
-	}
-
-	if _, err := os.Stat(stalePath); !os.IsNotExist(err) {
-		t.Fatalf("previous install file still exists: %v", err)
-	}
-
-	if tag := installedZinitTag(zinitDir); tag != "v3.17.1" {
-		t.Fatalf("installedZinitTag() = %q, want v3.17.1", tag)
-	}
-}
-
-func TestInstallZinitArchiveRejectsEscapingEntry(t *testing.T) {
-	tempDir := t.TempDir()
-	archivePath := writeSourceArchive(
-		t,
-		tempDir,
-		map[string]string{
-			"zinit-3.17.1/zinit.zsh":     "# zinit\n",
-			"zinit-3.17.1/../escape.zsh": "# escape\n",
-		},
-	)
-
-	zinitDir := filepath.Join(tempDir, "zinit", "zinit.git")
-	err := installZinitArchive(archivePath, zinitDir, "v3.17.1")
-	if !errors.Is(err, errZinitArchiveUnsafePath) {
-		t.Fatalf("installZinitArchive() error = %v, want %v", err, errZinitArchiveUnsafePath)
-	}
-
-	if _, err := os.Stat(zinitDir); !os.IsNotExist(err) {
-		t.Fatalf("zinit folder exists after a rejected archive: %v", err)
-	}
-}
-
-func writeSourceArchive(t *testing.T, dir string, files map[string]string) string {
-	t.Helper()
-	archivePath := filepath.Join(dir, "source.tar.gz")
-	archiveFile, err := os.Create(archivePath)
-	if err != nil {
-		t.Fatalf("creating archive: %v", err)
-	}
-
-	gzipWriter := gzip.NewWriter(archiveFile)
-	tarWriter := tar.NewWriter(gzipWriter)
-
-	for name, content := range files {
-		header := &tar.Header{
-			Name:     name,
-			Mode:     0o644,
-			Size:     int64(len(content)),
-			Typeflag: tar.TypeReg,
-		}
-		if err := tarWriter.WriteHeader(header); err != nil {
-			t.Fatalf("writing archive header %s: %v", name, err)
-		}
-
-		if _, err := tarWriter.Write([]byte(content)); err != nil {
-			t.Fatalf("writing archive file %s: %v", name, err)
-		}
-	}
-
-	if err := tarWriter.Close(); err != nil {
-		t.Fatalf("closing tar writer: %v", err)
-	}
-
-	if err := gzipWriter.Close(); err != nil {
-		t.Fatalf("closing gzip writer: %v", err)
-	}
-
-	if err := archiveFile.Close(); err != nil {
-		t.Fatalf("closing archive: %v", err)
-	}
-
-	return archivePath
 }

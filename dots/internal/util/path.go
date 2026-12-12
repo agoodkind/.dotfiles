@@ -48,7 +48,7 @@ func ResolveConfigPath(value string, dotfiles string) string {
 	)
 }
 
-// ZinitDir returns the folder where sync installs the zinit release.
+// ZinitDir returns the standalone Zinit checkout path.
 //
 // plugins.zsh sources zinit.zsh from this folder.
 //
