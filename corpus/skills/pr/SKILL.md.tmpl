@@ -103,6 +103,10 @@ Write for a lightly technical reviewer who may have no prior context. The review
 
 Every PR, including a small fix, must include a `### Problem` or `### New feature` heading followed by a `### Changes` heading.
 
+When someone discovers a separate issue during an investigation, incident, or project, add `### Background` before `### Problem` or `### New feature` if the context helps reviewers understand why this work began.
+
+Explain what prompted the original work, what someone observed, and how that observation led to the issue this PR addresses. Link to relevant incident reports, discussions, tickets, or findings where they support the explanation. Include only enough background to connect the two issues without implying that this PR resolves the original one.
+
 Use inline links where immediate source context helps explain a claim. Group the remaining links in a compact `References` section at the top or bottom of the description, and link each source once. Add `Impact`, `Rollout`, or `Demo` only when the section provides distinct information needed for review.
 
 Write the main explanation in connected prose under both headings.
@@ -111,8 +115,6 @@ Write the main explanation in connected prose under both headings.
 2. Under `Changes`, prefer “This PR” followed by a verb that states what the change adds, removes, or modifies. Explain what people or systems can do afterward without implying that the change has already taken effect.
 
 Avoid “Users now” and similar claims throughout `Changes`. In later sentences, explain the specific action or condition instead of repeating “This PR” or referring to the PR as “it.” When a setting controls the behavior, verify the setting and value in the source and explain who can set it and what happens when they do.
-
-The problem is the load-bearing point in a PR body. Instructions to put the answer or result first mean putting that problem first, not opening with the completed change. The title still states what changed.
 
 Use this structure for a bug, limitation, or maintenance change:
 
@@ -151,7 +153,7 @@ This PR adds the capability. Explain what the user or system can do afterward.
 ```
 
 
-Before showing the draft, read its first prose sentence without the title or headings. It must identify the existing problem or unmet need. Rewrite an opening such as "X now does Y", "This PR adds Y", or "Updated X to do Y" to explain the problem first. A `Problem` heading alone does not satisfy this check. Use supported context from Step 3; do not invent a problem to fill the structure.
+Before showing the draft, read the first sentence under `Problem` or `New feature` on its own. That sentence must identify the existing problem or unmet need even when `Background` comes first. Save openings such as “This PR adds…” for `Changes`. Use evidence from Step 3 and do not invent a problem to fill the structure.
 
 Apply {{.Rule "writing"}} in addition to the pull request-specific rules below.
 
@@ -159,7 +161,7 @@ Writing rules:
 
 - Write PR prose as if it must pass review against Apple Human Interface Guidelines writing guidance: use simple plain language, fit the reviewer's context, write for accessibility, avoid jargon unless it is necessary, and leave no ambiguous claims.
 - Write every sentence as if Apple Marketing will critically review it for clarity, precision, restraint, and polish.
-- Prioritize readability by placing the problem first and writing complete, connected sentences with concrete subjects and verbs. Retain background and links that help a reviewer understand or verify the change, while removing narration, filler, repetition, and unasked recommendations.
+- Explain the problem before the solution in complete, connected sentences with concrete subjects and verbs. Retain background and links that help a reviewer understand or verify the change, while removing narration, filler, repetition, and unasked recommendations.
 - Leave out every non-load-bearing detail. If a detail does not help the reviewer understand, verify, or safely ship the change, cut it.
 - Reject bloviating. `Bloviate` means to write verbosely and windily, so remove pompous, inflated, self-important, or low-substance prose.
 - Keep each paragraph readable, avoid densely packed formatting. Optimize for quick scanning of the PR description from a distance.
@@ -216,6 +218,26 @@ Users lose their edits when a failed save reloads their previous profile values.
 ### Changes
 
 This PR preserves unsaved edits and displays an error beside Save so users can retry without reentering their information.
+```
+
+### Discovery during another investigation
+
+```markdown
+Title: Include all matching orders in CSV exports
+
+### Background
+
+While investigating [delayed shipments following a warehouse outage](https://example.com/incidents/482), Support exported a list of affected orders to contact customers. Although the dashboard showed 137 affected orders, the CSV contained only 100.
+
+We [reproduced the discrepancy with unrelated order searches](https://example.com/discussions/529) and traced it to how CSV exports handle multiple pages of results.
+
+### Problem
+
+CSV exports retrieve only the first page of search results. Because the orders API returns up to 100 records per page, larger exports silently omit matching orders.
+
+### Changes
+
+This PR updates CSV exports to retrieve all pages of matching orders while preserving the selected filters and sort order.
 ```
 
 ### New Feature With Context
