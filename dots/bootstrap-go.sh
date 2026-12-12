@@ -587,11 +587,18 @@ run_dots_go_command() {
         return $?
     fi
 
+    # The sync child needs the lock on fd 3. Go run closes that descriptor.
+    if [ -n "${DOTS_SYNC_REVISION:-}" ]; then
+        echo "dots: could not build the updated sync command. Fix the build and retry sync." >&2
+        return 1
+    fi
+
     if [ "$GO_BINARY" = "go" ] && ! check_command "$GO_BINARY"; then
         echo "go command not found on PATH" >&2
         return 1
     fi
 
+    echo "dots: the cached binary build failed. Retrying with go run." >&2
     DOTS_EPHEMERAL_RUN=1 GOTOOLCHAIN="$(dots_go_toolchain)" GO111MODULE=on GOWORK=off \
         dots_without_git_env \
         "$GO_BINARY" run -C "$DOTDOTFILES/dots" -buildvcs=false ./cmd/dots "$command" "$@"

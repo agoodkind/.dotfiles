@@ -46,6 +46,7 @@ func TestWeeklyDeadline(t *testing.T) {
 
 			for _, value := range []string{
 				"invalid",
+				strconv.FormatInt(time.Now().Add(24*time.Hour).Unix(), 10),
 				strconv.FormatInt(time.Now().Add(-168*time.Hour).Unix(), 10),
 			} {
 				if err := os.WriteFile(marker, []byte(value), 0o600); err != nil {

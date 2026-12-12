@@ -6,12 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	"goodkind.io/.dotfiles/internal/clock"
 	syncer "goodkind.io/.dotfiles/internal/sync"
@@ -37,14 +35,18 @@ func Run(
 	weeklyHours int64,
 	dispatchLogger *telemetry.Logger,
 ) error {
+	var statusFile string
+	defer func() {
+		if statusFile != "" {
+			if err := os.Remove(statusFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+				slog.WarnContext(ctx, "clearing updater status", "err", err)
+			}
+		}
+	}()
+
 	err := syncer.RunScheduled(
 		ctx,
 		func(ctx context.Context) (syncer.Mode, string, error) {
-			if !hasInternet(ctx) {
-				dispatchLogger.InfoContext(ctx, "Skipping background sync while offline")
-				return syncer.Quick, "", nil
-			}
-
 			_, _, revision, err := repository.UpdateRepo(ctx, dotfiles, dispatchLogger)
 			if err != nil {
 				slog.WarnContext(ctx, "updating dotfiles", "err", err)
@@ -78,11 +80,8 @@ func Run(
 			}
 
 			if statusDir != "" {
-				if err := os.WriteFile(
-					filepath.Join(statusDir, "status"),
-					[]byte(status),
-					0o600,
-				); err != nil {
+				statusFile = filepath.Join(statusDir, "status")
+				if err := os.WriteFile(statusFile, []byte(status), 0o600); err != nil {
 					slog.WarnContext(ctx, "writing sync status", "err", err)
 
 					return mode, "", fmt.Errorf("writing sync status: %w", err)
@@ -140,19 +139,11 @@ func needsWeeklyUpdate(marker string, hours int64) (bool, error) {
 		hours = 168
 	}
 
-	return clock.Now().Unix()-last >= hours*60*60, nil
-}
-
-func hasInternet(ctx context.Context) bool {
-	d := net.Dialer{
-		Timeout: 2 * time.Second,
-	}
-	conn, err := d.DialContext(ctx, "tcp", "8.8.8.8:53")
-	if err != nil {
-		return false
+	now := clock.Now().Unix()
+	if last > now || last < 0 {
+		slog.Warn("weekly timestamp outside the valid range", "timestamp", last)
+		return true, nil
 	}
 
-	_ = conn.Close()
-
-	return true
+	return (now-last)/3600 >= hours, nil
 }

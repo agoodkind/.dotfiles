@@ -33,16 +33,13 @@ and schedules tiers 2 and 3 with `sched` after it.
 
 ## Background Dispatch
 
-`dots dispatch` is launched by `_async` from `incl.zsh` on every
-interactive shell login. It acquires a `flock` on
-`~/.cache/dotfiles_dispatch.flock` so
-that only one dispatch runs at a time, which makes opening many terminals
-simultaneously safe because all but the first will exit immediately. The lock is released
-automatically by the kernel when the process exits for any reason, including
-SIGKILL. `~/.cache/dotfiles_dispatch.lock/` is a status-only directory created
-after the flock is acquired; `incl.zsh` checks for its existence to show the
-"running in background" banner and reads the optional `status` file inside it.
-It spawns workers in parallel and waits for all of them:
+Interactive Zsh sessions start `dots dispatch` in the background. Dispatch
+checks the catalog and worker requests before starting any worker. An empty
+worker list or a list with every worker disabled skips background work.
+
+Dispatch uses an exclusive file lock to prevent overlapping runs. Zsh checks
+the lock and the updater status before showing a sync or maintenance banner.
+Dispatch waits for all workers and reports their failures together.
 
 
 | Worker                  | Purpose                                     |
@@ -53,18 +50,13 @@ It spawns workers in parallel and waits for all of them:
 | `zwc-recompile`         | Recompile .zwc files for stale .zsh files   |
 | `ssh-key-load-mac`      | Load ed25519 key into macOS keychain        |
 
-`dots dispatch` logs process lifecycle and worker output to
-`~/.cache/dotfiles_dispatch.log`.
-
-## Updater Flow
-
-The `updater` worker runs in the background on every login (concurrency is
-prevented by the dispatch lock, see Background Dispatch above):
+## Updater
 
 1. Acquire the sync lock before checking for repository changes. If another sync owns the lock, skip this dispatch and leave the weekly deadline unchanged.
 2. Check for new commits and fast-forward the checkout when possible. Preserve local changes.
 3. Run extensive sync when maintenance is due, even if the repository also changed. Otherwise run quick sync when the checkout differs from the last successfully applied commit, when sync has not recorded a commit yet, or when Zinit is missing.
-4. Record the time of each successful extensive sync, including manual runs. Failed, offline, and dry runs leave the previous deadline unchanged.
+4. For an unapplied revision, run the checkout's bootstrap under the existing sync lock. The new process reads the updated catalog and skips a second Git fetch.
+5. Record the revision only after sync succeeds and Git still reports the same commit. Only a successful online extensive sync updates the weekly deadline.
 
 ## Zinit
 
@@ -85,13 +77,14 @@ The message is the final field and may itself contain `|`.
 - `runid`: optional background run identifier (may be empty)
 - `message`: human-readable text (may contain `|` characters)
 
-`dotfiles_notify` writes to this file. At next interactive login, `startup.zsh`
-reads and displays each notification with color coding and shows the log
-file path if available, then deletes the file.
+`telemetry.Notify` queues one error for a failed dispatch. If bootstrap
+fails before dispatch can queue a notice, Zsh saves the diagnostics and
+queues the error. The next interactive shell displays each notice with
+its log path and removes the entries it read.
 
 ## Logging System
 
-- Background dispatch logs to `~/.cache/dotfiles_dispatch.log`.
+- Dispatch writes `dispatch.log` in the dotfiles cache directory under `XDG_CACHE_HOME` or the default `~/.cache`.
 - `dots` command logs default to `~/.cache/dotfiles/dots.log`
 unless `DOTFILES_LOG` is set.
 - Startup performance logs are written to `~/.cache/zsh_startup/*.json` and
@@ -108,9 +101,8 @@ limit. Writing a log stays a plain append, so the logging path is unchanged.
 skips any log the running process still has open. A skipped log rotates on
 the next sync that does not hold it.
 
-The `updater` worker runs the sync pipeline inside the dispatch process. Such
-a run holds the dispatch log open throughout. A sync you run by hand rotates
-that log instead.
+Dispatch keeps its log open until every worker finishes. Sync skips that log
+during background updates, including when bootstrap starts a new process.
 
 "Pruning startup logs" deletes abandoned shell snapshots and caps how many
 startup logs are kept.
@@ -229,8 +221,7 @@ does not fully replicate a login session.
   Use platform guards for macOS/Linux-specific code.
 4. **Logging**: Route new background work through the existing Go telemetry
   logger and notification flow. Do not reintroduce bespoke shell log helpers.
-5. **Notifications**: Use `dotfiles_notify` to surface messages at next login.
-  Always pass the log file path (or rely on `$DOTFILES_LOG` fallback).
+5. **Notifications**: Use `telemetry.Notify` for background messages and include the log path.
 6. **Bash version on macOS**: macOS ships bash 3.2 and non-login SSH sessions
   lack `/usr/local/bin` in PATH, breaking any bash 4+ feature. The fix is:
   - For any new top-level entry point script: source `bash/core/init.bash` as

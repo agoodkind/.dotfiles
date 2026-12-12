@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -128,7 +129,14 @@ func TestSyncModesChooseMaintenance(t *testing.T) {
 
 func TestSyncRecordsAppliedRevisionAndWeeklyMaintenance(t *testing.T) {
 	t.Setenv("DOTFILES_CONFIG_DIR", filepath.Join("..", "..", "..", "config"))
-	dir := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	dir := newSyncTestRepo(t)
+	head, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	revision := strings.TrimSpace(string(head))
 	logger, err := telemetry.NewLogger(filepath.Join(dir, "test.log"))
 	if err != nil {
 		t.Fatal(err)
@@ -189,12 +197,12 @@ func TestSyncRecordsAppliedRevisionAndWeeklyMaintenance(t *testing.T) {
 					t.Fatal(err)
 				}
 
-				err = execute(t.Context(), test.options, dir, logger, steps, "new")
+				err = execute(t.Context(), test.options, dir, logger, steps, revision)
 				if !errors.Is(err, test.stepErr) || ran != test.wantSteps {
 					t.Fatalf("ran %d steps, got %v", ran, err)
 				}
 
-				pending, readErr := NeedsSync("new")
+				pending, readErr := NeedsSync(revision)
 				wantRetry := test.stepErr != nil || test.options.DryRun || test.options.SkipNetwork
 				if readErr != nil || pending != wantRetry {
 					t.Fatalf("retry = %v, want %v, error %v", pending, wantRetry, readErr)

@@ -94,23 +94,28 @@ func run(ctx context.Context, options Options, selectWork schedule) error {
 	}
 	defer logger.Close()
 
-	lockFile, flockFdInt, err := acquireSyncLock(ctx, logger)
+	resume := os.Getenv(resumeEnv)
+	if err := os.Unsetenv(resumeEnv); err != nil {
+		slog.ErrorContext(ctx, "clearing sync revision", "err", err)
+
+		return fmt.Errorf("clearing sync revision: %w", err)
+	}
+
+	lockFile, err := acquireSyncLock(ctx, logger, resume != "")
 	if err != nil {
 		return err
 	}
 	defer lockFile.Close()
-	defer syscall.Flock(flockFdInt, syscall.LOCK_UN)
 
 	ctx = runner.WithLogger(ctx, logger)
 	_ = os.Setenv(dotfilesLogEnvKey, logPath)
 
 	notify := newNotifier(ctx, logger, logPath)
 	layout, worktree := forceWorktreeDryRun(ctx, dotfiles, &options, logger)
-	var revision string
+	revision := resume
 	if selectWork != nil && !options.DryRun {
 		mode, selectedRevision, selectErr := selectWork(ctx)
 		if selectErr != nil {
-			notify("error", "Could not schedule sync: "+selectErr.Error())
 			return selectErr
 		}
 
@@ -123,12 +128,18 @@ func run(ctx context.Context, options Options, selectWork schedule) error {
 	}
 
 	logger.InfoContext(ctx, "Dotfiles sync started")
-	err = execute(ctx, options, dotfiles, logger, runSteps, revision)
+	err = apply(ctx, options, dotfiles, logger, lockFile, revision, resume != "")
 	if err != nil {
 		logger.ErrorContextWithErr(ctx, "Sync failed", err)
-		notify("error", "Sync failed: "+strings.ReplaceAll(err.Error(), "\n", ". "))
+		if selectWork == nil && resume == "" {
+			notify("error", "Sync failed: "+strings.ReplaceAll(err.Error(), "\n", ". "))
+		}
 
 		return err
+	}
+
+	if resume != "" {
+		return nil
 	}
 
 	switch {
@@ -191,37 +202,18 @@ func execute(
 
 		return nil
 	}
-	if revision == "" {
-		if err := step(
-			"Updating git repo",
-			true,
-			func(ctx context.Context) error {
-				head, err := repository.UpdateGitRepoSync(
-					ctx,
-					options.SkipGit || options.SkipNetwork,
-					logger,
-				)
-				if err != nil {
-					slog.ErrorContext(ctx, "updating dotfiles", "err", err)
-
-					return fmt.Errorf("updating dotfiles: %w", err)
-				}
-
-				revision = head
-
-				return nil
-			},
-		); err != nil {
-			return err
-		}
-	}
-
 	if err := steps(options, dotfiles, logger, step); err != nil {
 		return err
 	}
 
 	if err := errors.Join(append(failures, ctx.Err())...); err != nil {
 		return err
+	}
+
+	if revision != "" && !options.DryRun && !options.SkipNetwork {
+		if err := verifyRevision(ctx, dotfiles, revision); err != nil {
+			return err
+		}
 	}
 
 	return recordCompletion(options, dotfiles, revision)
@@ -328,43 +320,44 @@ func openSyncLogger() (*telemetry.Logger, string, error) {
 	return logger, logPath, nil
 }
 
-func acquireSyncLock(ctx context.Context, logger *telemetry.Logger) (*os.File, int, error) {
+func acquireSyncLock(
+	ctx context.Context,
+	logger *telemetry.Logger,
+	inherited bool,
+) (*os.File, error) {
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
-		return nil, 0, fmt.Errorf("resolving home directory: %w", err)
+		return nil, fmt.Errorf("resolving home directory: %w", err)
 	}
 
-	if err := os.MkdirAll(filepath.Clean(filepath.Join(homeDir, ".cache")), 0o755); err != nil {
-		return nil, 0, fmt.Errorf("creating cache directory: %w", err)
-	}
-
-	lockPath := filepath.Join(homeDir, ".cache", "dotfiles_sync.flock")
-	lockFile, err := os.OpenFile(filepath.Clean(lockPath), os.O_CREATE|os.O_RDWR, 0o666)
+	path := filepath.Join(homeDir, ".cache", "dotfiles_sync.flock")
+	lockFile, err := openLock(path, inherited)
 	if err != nil {
-		return nil, 0, fmt.Errorf("opening sync lock file: %w", err)
+		slog.ErrorContext(ctx, "opening sync lock", "err", err)
+
+		return nil, err
 	}
 
-	flockFd := lockFile.Fd()
-	if uint64(flockFd) > uint64(^uint(0)>>1) {
+	descriptor := lockFile.Fd()
+	if uint64(descriptor) > uint64(^uint(0)>>1) {
 		_ = lockFile.Close()
-		return nil, 0, fmt.Errorf("lock file descriptor %d exceeds int bounds", flockFd)
+		return nil, errLockDescriptor
 	}
 
-	flockFdInt := int(flockFd)
-	if err := syscall.Flock(flockFdInt, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := syscall.Flock(int(descriptor), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = lockFile.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
 			logger.WarnContext(ctx, "Another sync is running. This sync did not run.")
-			return nil, 0, ErrSyncAlreadyRunning
+			return nil, ErrSyncAlreadyRunning
 		}
 
 		logger.WarnContextWithErr(ctx, "flock acquire failed", err)
 		slog.WarnContext(ctx, "flock acquire failed", "err", err)
 
-		return nil, 0, fmt.Errorf("acquiring sync lock: %w", err)
+		return nil, fmt.Errorf("acquiring sync lock: %w", err)
 	}
 
-	return lockFile, flockFdInt, nil
+	return lockFile, nil
 }
 
 type syncStep = func(string, bool, func(context.Context) error) error
