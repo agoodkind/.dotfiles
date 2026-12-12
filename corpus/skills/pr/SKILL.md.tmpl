@@ -29,11 +29,19 @@ gh pr view --json body,title,url,state,mergedAt,number
 You are working from the current branch. Choose exactly one path for that branch:
 
 - If no existing PR is associated with the branch, prepare a new PR for the branch.
-- If an existing PR is associated with the branch and `state` is `MERGED` or `mergedAt` is non-empty, say that the branch's existing PR is already merged, treat it as historical context, and do not edit it. If the user asked to create a PR for the current branch, continue toward a new PR for the branch.
+- If `state` is `MERGED` or `mergedAt` is non-empty, follow the merged PR guidance below.
 - If an existing PR is associated with the branch and it is open, stop before drafting or editing unless the user clearly asked to update that existing PR.
 - If the user clearly asked to update, reword, tighten, revise, or improve the open PR, preserve useful existing title/body content and update only what the user asked to change.
 - Before modifying an open PR, read the full existing title and body and save them to a backup file in a temporary directory.
 - If the branch has an open PR and the user did not clearly ask to update it, ask whether they want to update the existing open PR or create a new PR for the current branch.
+
+### Merged PRs
+
+When working autonomously, treat merged PRs as historical context and do not edit them.
+
+If the operator requests an edit or the task context explicitly authorizes one, update the merged PR within that scope. When authorization is unclear, ask the operator before editing.
+
+If the operator requests a new PR for a branch with a previously merged PR, continue creating the new PR.
 
 ### Split or stack context
 
@@ -510,7 +518,7 @@ This table tells the reviewer what changed visually and what outcome to inspect.
 
 Before creating or editing a PR, show:
 
-- The action you plan to take: create a new PR, edit an existing non-merged PR, edit title only, edit body only, or full rewrite.
+- The action you plan to take: create a new PR, edit an existing PR, edit title only, edit body only, or full rewrite.
 - The proposed title.
 - The proposed body.
 
