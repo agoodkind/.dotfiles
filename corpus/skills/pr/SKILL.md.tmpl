@@ -160,7 +160,7 @@ This PR adds the capability. Explain what the user or system can do afterward.
 ```
 
 
-Before showing the draft, read the first sentence under `Problem` or `New feature` on its own. That sentence must identify the existing problem or unmet need even when `Background` comes first. Save openings such as “This PR adds…” for `Changes`. Use evidence from Step 3 and do not invent a problem to fill the structure.
+Before showing or publishing the draft, read the first sentence under `Problem` or `New feature` on its own. That sentence must identify the existing problem or unmet need even when `Background` comes first. Save openings such as “This PR adds…” for `Changes`. Use evidence from Step 3 and do not invent a problem to fill the structure.
 
 Apply {{.Rule "writing"}} in addition to the pull request-specific rules below.
 
@@ -513,19 +513,13 @@ This PR adds a hint beside `Upload` explaining that users must select a file fir
 
 This table tells the reviewer what changed visually and what outcome to inspect. It does not narrate spacing, color, or component edits already visible in the diff.
 
-## Step 6: Show The Draft
+## Step 6: Show The PR In Chat
 
-Before creating or editing a PR, show:
+Whenever creating or editing a PR, show the complete title and description in chat exactly once, either before publishing or immediately afterward in Step 8. Render both in a single Markdown blockquote (`>`) and preserve headings, links, tables, lists, and other formatting. Do not wrap the blockquote in a code fence or replace the description with a summary.
 
-- The action you plan to take: create a new PR, edit an existing PR, edit title only, edit body only, or full rewrite.
-- The proposed title.
-- The proposed body.
+If the operator requests approval before publication, show the draft first and wait for approval. Otherwise, proceed without waiting for confirmation.
 
-Put the proposed title and body inside one outer four-backtick fence so it copies cleanly.
-
-Do not add operational preamble, command logs, branch-analysis narration, or commentary about why the GitHub write has not happened yet. If a detail blocks the draft from being usable, state that blocker in one sentence after the fenced draft.
-
-Do not wait for confirmation before writing to GitHub.
+Keep command logs and branch analysis out of the message. If a blocker prevents publication, explain it in one sentence after the draft.
 
 ## Step 7: Write To GitHub
 
@@ -594,6 +588,8 @@ After creating or updating a PR, read its published title, description, and full
 gh pr view --json title,body,url,state,files,headRefOid
 gh pr diff
 ```
+
+If the chat does not already show the draft, use the title and body from `gh pr view` for the Step 6 blockquote. Show the blockquote in chat before the final review message.
 
 Check each claim in the review message against the changes reviewers can inspect in this PR. Exclude local reports, temporary files, and work from other PRs unless this PR includes them.
 
