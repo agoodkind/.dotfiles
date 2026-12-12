@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -33,154 +34,78 @@ type workerOutcome struct {
 	err  error
 }
 
-type workerName string
+const homeEnvKey = "HOME"
 
-const (
-	homeEnvKey                          = "HOME"
-	workerUpdater            workerName = "updater"
-	workerPreferCacheRebuild workerName = "prefer-cache-rebuild"
-	workerPathCacheRebuild   workerName = "path-cache-rebuild"
-	workerZwcRecompile       workerName = "zwc-recompile"
-	workerSSHKeyLoadMac      workerName = "ssh-key-load-mac"
+var (
+	errUnknownWorker     = errors.New("unknown worker in dispatch.toml")
+	errUnavailableWorker = errors.New("unknown or disabled worker")
+	errDuplicateWorker   = errors.New("duplicate worker in dispatch.toml")
 )
+
+func invalidWorker(ctx context.Context, name string, reason error) error {
+	slog.ErrorContext(ctx, "checking worker", "worker", name, "err", reason)
+
+	return fmt.Errorf("%w: %q", reason, name)
+}
 
 func buildWorkersFromConfig(
 	ctx context.Context,
 	statusDir string,
-	dispatchConfig *catalog.DispatchConfig,
-	dispatchLogger *telemetry.Logger,
-	selected map[string]bool,
-) []workerEntry {
-	workers := make([]workerEntry, 0, len(dispatchConfig.Workers))
-	for _, workerConfig := range dispatchConfig.Workers {
-		if !workerConfig.Enabled {
-			continue
+	cfg *catalog.DispatchConfig,
+	logger *telemetry.Logger,
+	requested []string,
+) ([]workerEntry, error) {
+	handlers := map[string]func(context.Context, string) error{
+		"updater": func(ctx context.Context, dotfiles string) error {
+			return updater.Run(
+				ctx,
+				dotfiles,
+				statusDir,
+				util.ResolveConfigPath(cfg.WeeklyUpdateMarker, dotfiles),
+				cfg.WeeklyUpdateHours,
+				logger,
+			)
+		},
+		"prefer-cache-rebuild": func(ctx context.Context, dotfiles string) error {
+			return prefercache.Rebuild(ctx, dotfiles, false, logger)
+		},
+		"path-cache-rebuild": func(ctx context.Context, _ string) error {
+			return pathcache.Rebuild(ctx, logger)
+		},
+		"zwc-recompile": func(ctx context.Context, dotfiles string) error {
+			return zwc.Recompile(ctx, dotfiles, logger)
+		},
+		"ssh-key-load-mac": func(ctx context.Context, _ string) error {
+			return sshkey.Load(ctx, logger)
+		},
+	}
+
+	enabled := make(map[string]bool, len(cfg.Workers))
+
+	workers := make([]workerEntry, 0, len(cfg.Workers))
+	for _, worker := range cfg.Workers {
+		run, known := handlers[worker.Name]
+		if !known {
+			return nil, invalidWorker(ctx, worker.Name, errUnknownWorker)
 		}
 
-		if len(selected) > 0 {
-			if _, ok := selected[workerConfig.Name]; !ok {
-				continue
-			}
-
-			selected[workerConfig.Name] = true
+		if _, seen := enabled[worker.Name]; seen {
+			return nil, invalidWorker(ctx, worker.Name, errDuplicateWorker)
 		}
 
-		switch workerName(workerConfig.Name) {
-		case workerUpdater:
-			workers = append(
-				workers,
-				workerEntry{
-					name: workerConfig.Name,
-					run: func(ctx context.Context, dotfiles string) error {
-						return updater.Run(
-							ctx,
-							dotfiles,
-							statusDir,
-							util.ResolveConfigPath(dispatchConfig.WeeklyUpdateMarker, dotfiles),
-							dispatchConfig.WeeklyUpdateHours,
-							dispatchLogger,
-						)
-					},
-				},
-			)
-		case workerPreferCacheRebuild:
-			workers = append(
-				workers,
-				workerEntry{
-					name: workerConfig.Name,
-					run: func(ctx context.Context, dotfiles string) error {
-						return prefercache.Rebuild(ctx, dotfiles, false, dispatchLogger)
-					},
-				},
-			)
-		case workerPathCacheRebuild:
-			workers = append(
-				workers,
-				workerEntry{
-					name: workerConfig.Name,
-					run: func(ctx context.Context, dotfiles string) error {
-						return pathcache.Rebuild(ctx, dispatchLogger)
-					},
-				},
-			)
-		case workerZwcRecompile:
-			workers = append(
-				workers,
-				workerEntry{
-					name: workerConfig.Name,
-					run: func(ctx context.Context, dotfiles string) error {
-						return zwc.Recompile(ctx, dotfiles, dispatchLogger)
-					},
-				},
-			)
-		case workerSSHKeyLoadMac:
-			workers = append(
-				workers,
-				workerEntry{
-					name: workerConfig.Name,
-					run: func(ctx context.Context, _ string) error {
-						return sshkey.Load(ctx, dispatchLogger)
-					},
-				},
-			)
-		default:
-			dispatchLogger.WarnContext(ctx, "unknown worker: "+workerConfig.Name)
+		enabled[worker.Name] = worker.Enabled
+		if worker.Enabled && (len(requested) == 0 || slices.Contains(requested, worker.Name)) {
+			workers = append(workers, workerEntry{name: worker.Name, run: run})
 		}
 	}
 
-	for name, found := range selected {
-		if !found {
-			dispatchLogger.WarnContext(ctx, "unknown or disabled worker: "+name)
+	for _, name := range requested {
+		if !enabled[name] {
+			return nil, invalidWorker(ctx, name, errUnavailableWorker)
 		}
 	}
 
-	return workers
-}
-
-func defaultWorkerList(
-	statusDir string,
-	dispatchConfig *catalog.DispatchConfig,
-	dispatchLogger *telemetry.Logger,
-) []workerEntry {
-	return []workerEntry{
-		{
-			name: "updater",
-			run: func(ctx context.Context, dotfiles string) error {
-				return updater.Run(
-					ctx,
-					dotfiles,
-					statusDir,
-					util.ResolveConfigPath(dispatchConfig.WeeklyUpdateMarker, dotfiles),
-					dispatchConfig.WeeklyUpdateHours,
-					dispatchLogger,
-				)
-			},
-		},
-		{
-			name: "prefer-cache-rebuild",
-			run: func(ctx context.Context, dotfiles string) error {
-				return prefercache.Rebuild(ctx, dotfiles, false, dispatchLogger)
-			},
-		},
-		{
-			name: "path-cache-rebuild",
-			run: func(ctx context.Context, dotfiles string) error {
-				return pathcache.Rebuild(ctx, dispatchLogger)
-			},
-		},
-		{
-			name: "zwc-recompile",
-			run: func(ctx context.Context, dotfiles string) error {
-				return zwc.Recompile(ctx, dotfiles, dispatchLogger)
-			},
-		},
-		{
-			name: "ssh-key-load-mac",
-			run: func(ctx context.Context, _ string) error {
-				return sshkey.Load(ctx, dispatchLogger)
-			},
-		},
-	}
+	return workers, nil
 }
 
 func launchWorkers(
@@ -240,16 +165,35 @@ func drainActiveWorkers(
 	return errors.Join(failures...)
 }
 
-// RunWorkers acquires a dispatch lock, builds the worker list, and runs each
-// worker concurrently until all complete or the context is cancelled.
+// RunWorkers checks the request and runs enabled workers concurrently.
+//
+// An empty request selects all enabled workers. A busy dispatch skips work.
+//
+// Example:
+//
+//	if err := dispatch.RunWorkers(ctx, []string{"updater"}); err != nil {
+//		return err
+//	}
 func RunWorkers(ctx context.Context, selectedWorkers []string) error {
-	slog.InfoContext(ctx, "dispatch: RunWorkers")
+	cfg, err := catalog.DefaultDispatchConfig()
+	if err != nil {
+		slog.ErrorContext(ctx, "loading dispatch configuration", "err", err)
+
+		return fmt.Errorf("loading dispatch configuration: %w", err)
+	}
+
+	return runWorkers(ctx, selectedWorkers, cfg)
+}
+
+func runWorkers(
+	ctx context.Context,
+	selectedWorkers []string,
+	dispatchConfig *catalog.DispatchConfig,
+) error {
 	dotfiles := os.Getenv("DOTDOTFILES")
 	if dotfiles == "" {
 		dotfiles = filepath.Join(os.Getenv(homeEnvKey), ".dotfiles")
 	}
-
-	dispatchConfig := catalog.DefaultDispatchConfig()
 
 	logPath := util.ResolveConfigPath(dispatchConfig.LogPath, dotfiles)
 	if logPath == "" {
@@ -267,6 +211,27 @@ func RunWorkers(ctx context.Context, selectedWorkers []string) error {
 	}
 	defer dispatchLogger.Close()
 	ctx = runner.WithLogger(ctx, dispatchLogger)
+
+	statusDir := util.ResolveConfigPath(dispatchConfig.StatusDir, dotfiles)
+	if statusDir == "" {
+		statusDir = filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", "dispatch.lock")
+	}
+
+	workers, err := buildWorkersFromConfig(
+		ctx,
+		statusDir,
+		dispatchConfig,
+		dispatchLogger,
+		selectedWorkers,
+	)
+	if err != nil {
+		return err
+	}
+
+	if len(workers) == 0 {
+		return nil
+	}
+
 	if err := util.MkdirAll(filepath.Dir(filepath.Clean(logPath)), 0o755); err != nil {
 		return fmt.Errorf("creating log directory: %w", err)
 	}
@@ -294,27 +259,11 @@ func RunWorkers(ctx context.Context, selectedWorkers []string) error {
 		_ = syscall.Flock(flockFdInt, syscall.LOCK_UN)
 	}()
 
-	statusDir := util.ResolveConfigPath(dispatchConfig.StatusDir, dotfiles)
-	if statusDir == "" {
-		statusDir = filepath.Join(os.Getenv(homeEnvKey), ".cache", "dotfiles", "dispatch.lock")
-	}
-
 	if err := writeDispatchPID(ctx, statusDir); err != nil {
 		return err
 	}
 
 	defer os.RemoveAll(statusDir)
-
-	selected := selectedWorkerSet(selectedWorkers)
-
-	workers := buildWorkersFromConfig(ctx, statusDir, dispatchConfig, dispatchLogger, selected)
-	if len(workers) == 0 {
-		if len(selected) > 0 {
-			return nil
-		}
-
-		workers = defaultWorkerList(statusDir, dispatchConfig, dispatchLogger)
-	}
 
 	workerDone := make(chan workerOutcome, len(workers))
 	sigCh := make(chan os.Signal, 1)
@@ -327,17 +276,6 @@ func RunWorkers(ctx context.Context, selectedWorkers []string) error {
 	launchWorkers(dispatchCtx, dotfiles, workers, workerDone)
 
 	return drainActiveWorkers(ctx, sigCh, workerDone, len(workers), cancel, dispatchLogger)
-}
-
-func selectedWorkerSet(selectedWorkers []string) map[string]bool {
-	selected := make(map[string]bool, len(selectedWorkers))
-	for _, name := range selectedWorkers {
-		if name != "" {
-			selected[name] = false
-		}
-	}
-
-	return selected
 }
 
 func logWorkersStart(ctx context.Context, workers []workerEntry, logger *telemetry.Logger) {

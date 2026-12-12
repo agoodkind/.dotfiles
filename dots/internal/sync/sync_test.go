@@ -184,8 +184,12 @@ func TestSyncRecordsAppliedRevisionAndWeeklyMaintenance(t *testing.T) {
 					t.Fatal(err)
 				}
 
-				marker := weeklyMarker(dir)
-				err := execute(t.Context(), test.options, dir, logger, steps, "new")
+				marker, err := weeklyMarker(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				err = execute(t.Context(), test.options, dir, logger, steps, "new")
 				if !errors.Is(err, test.stepErr) || ran != test.wantSteps {
 					t.Fatalf("ran %d steps, got %v", ran, err)
 				}

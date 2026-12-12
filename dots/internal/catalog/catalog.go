@@ -2,11 +2,13 @@
 package catalog
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 
 	"github.com/pelletier/go-toml/v2"
@@ -121,10 +123,11 @@ type catalogDocument struct {
 }
 
 var (
-	loadOnce sync.Once
-	mu       sync.RWMutex
-	cached   catalogDocument
-	errLoad  error
+	errMissingWorkers = errors.New("set dispatch.workers in dispatch.toml")
+	loadOnce          sync.Once
+	mu                sync.RWMutex
+	cached            catalogDocument
+	errLoad           error
 )
 
 // DefaultPackageConfig returns a copy of the package catalog.
@@ -182,34 +185,32 @@ func DefaultToolDeclarations() []ToolDeclaration {
 	return tools
 }
 
-// DefaultDispatchConfig returns the dispatch config from the catalog, or a built-in default on load error.
-func DefaultDispatchConfig() *DispatchConfig {
+// DefaultDispatchConfig reads the worker list and dispatch settings.
+//
+// A catalog error prevents dispatch from starting any workers.
+//
+// Example:
+//
+//	cfg, err := catalog.DefaultDispatchConfig()
+//	if err != nil {
+//		return err
+//	}
+func DefaultDispatchConfig() (*DispatchConfig, error) {
 	loadCatalog()
 	mu.RLock()
 	defer mu.RUnlock()
 	if errLoad != nil {
-		return &DispatchConfig{
-			Workers:            nil,
-			StatusDir:          "",
-			LockFile:           "",
-			LogPath:            "",
-			WeeklyUpdateHours:  0,
-			WeeklyUpdateMarker: "",
-		}
+		return nil, errLoad
 	}
 
-	source := cached.Dispatch
-	copyWorkers := make([]DispatchWorker, 0, len(source.Workers))
-	copyWorkers = append(copyWorkers, source.Workers...)
-
-	return &DispatchConfig{
-		Workers:            copyWorkers,
-		StatusDir:          source.StatusDir,
-		LockFile:           source.LockFile,
-		LogPath:            source.LogPath,
-		WeeklyUpdateHours:  source.WeeklyUpdateHours,
-		WeeklyUpdateMarker: source.WeeklyUpdateMarker,
+	cfg := cached.Dispatch
+	if cfg.Workers == nil {
+		return nil, errMissingWorkers
 	}
+
+	cfg.Workers = slices.Clone(cfg.Workers)
+
+	return &cfg, nil
 }
 
 // DefaultMacPatchConfig returns the macOS patch config from the catalog, or a built-in default on load error.

@@ -7,8 +7,76 @@ import (
 	"strings"
 	"testing"
 
+	"goodkind.io/.dotfiles/internal/catalog"
 	"goodkind.io/.dotfiles/internal/telemetry"
 )
+
+func TestRunWorkersRejectsMissingCatalog(t *testing.T) {
+	t.Setenv("DOTFILES_CONFIG_DIR", t.TempDir())
+	if err := RunWorkers(t.Context(), []string{"zwc-recompile"}); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected a missing catalog error, got %v", err)
+	}
+}
+
+func TestDispatchSkipsDisabledWorkersAndRejectsInvalidSelections(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("DOTDOTFILES", home)
+	t.Setenv("DOTFILES_DISPATCH_LOG", "")
+	lock := filepath.Join(home, "dispatch.flock")
+	cfg := &catalog.DispatchConfig{
+		Workers:  []catalog.DispatchWorker{{Name: "updater", Enabled: false}},
+		LockFile: lock,
+	}
+
+	if err := runWorkers(t.Context(), nil, cfg); err != nil {
+		t.Fatalf("dispatch with all workers disabled: %v", err)
+	}
+
+	cfg.Workers = append(cfg.Workers, catalog.DispatchWorker{Name: "zwc-recompile", Enabled: true})
+
+	for _, request := range [][]string{
+		{"updater"},
+		{"updatre"},
+		{"zwc-recompile", "updatre"},
+		{""},
+	} {
+		err := runWorkers(t.Context(), request, cfg)
+		if !errors.Is(err, errUnavailableWorker) {
+			t.Fatalf("dispatch %q returned %v", request, err)
+		}
+	}
+
+	if _, err := os.Stat(lock); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("dispatch attempted to start workers, lock check returned %v", err)
+	}
+}
+
+func TestDispatchValidatesConfiguredWorkers(t *testing.T) {
+	worker := catalog.DispatchWorker{Name: "updater", Enabled: true}
+	cfg := &catalog.DispatchConfig{Workers: []catalog.DispatchWorker{worker, worker}}
+	if _, err := buildWorkersFromConfig(t.Context(), "", cfg, nil, nil); !errors.Is(
+		err,
+		errDuplicateWorker,
+	) {
+		t.Fatalf("duplicate worker returned %v", err)
+	}
+
+	cfg.Workers[1].Name = "updatre"
+	if _, err := buildWorkersFromConfig(t.Context(), "", cfg, nil, nil); !errors.Is(
+		err,
+		errUnknownWorker,
+	) {
+		t.Fatalf("unknown worker returned %v", err)
+	}
+
+	cfg.Workers[1].Name = "zwc-recompile"
+	requested := []string{"zwc-recompile", "zwc-recompile"}
+	workers, err := buildWorkersFromConfig(t.Context(), "", cfg, nil, requested)
+	if err != nil || len(workers) != 1 || workers[0].name != "zwc-recompile" {
+		t.Fatalf("expected only zwc-recompile, got %v and error %v", workers, err)
+	}
+}
 
 func TestDrainActiveWorkersReturnsEveryFailure(t *testing.T) {
 	logger, err := telemetry.NewLogger(filepath.Join(t.TempDir(), "dispatch.log"))

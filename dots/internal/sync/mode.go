@@ -54,8 +54,15 @@ func SelectMode(quick, extensive bool) (Mode, error) {
 	}
 }
 
-func weeklyMarker(dotfiles string) string {
-	return util.ResolveConfigPath(catalog.DefaultDispatchConfig().WeeklyUpdateMarker, dotfiles)
+func weeklyMarker(dotfiles string) (string, error) {
+	cfg, err := catalog.DefaultDispatchConfig()
+	if err != nil {
+		slog.Error("loading dispatch configuration", "err", err)
+
+		return "", fmt.Errorf("loading dispatch configuration: %w", err)
+	}
+
+	return util.ResolveConfigPath(cfg.WeeklyUpdateMarker, dotfiles), nil
 }
 
 func revisionMarker() string {
@@ -99,7 +106,12 @@ func recordCompletion(options Options, dotfiles, revision string) error {
 	}
 
 	if options.Mode == Extensive {
-		return writeMarker(weeklyMarker(dotfiles), strconv.FormatInt(clock.Now().Unix(), 10))
+		marker, err := weeklyMarker(dotfiles)
+		if err != nil {
+			return err
+		}
+
+		return writeMarker(marker, strconv.FormatInt(clock.Now().Unix(), 10))
 	}
 
 	return nil
