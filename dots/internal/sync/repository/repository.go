@@ -4,6 +4,7 @@ package repository
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -15,6 +16,12 @@ import (
 	"goodkind.io/.dotfiles/internal/cmdexec"
 	"goodkind.io/.dotfiles/internal/gitdir"
 	"goodkind.io/.dotfiles/internal/telemetry"
+)
+
+var (
+	errUpdateBlocked = errors.New("cannot update dotfiles")
+	errDiverged      = errors.New("reconcile local history with origin/main before updating")
+	errRemoteStatus  = errors.New("cannot determine remote status")
 )
 
 type remoteStatusCode string
@@ -46,7 +53,25 @@ func UpdateRepo(
 
 	_ = os.Setenv(dotfilesEnvKey, dotfiles)
 
-	preSHA, err := cmdexec.OutputWithLoggerAndEnv(
+	oldSHA, err := headRevision(ctx, dotfiles, logger)
+	if err != nil {
+		return false, "", "", err
+	}
+
+	if err := runDotfilesUpdate(ctx, dotfiles, logger); err != nil {
+		return false, "", "", err
+	}
+
+	newSHA, err := headRevision(ctx, dotfiles, logger)
+	if err != nil {
+		return false, "", "", err
+	}
+
+	return oldSHA != newSHA, oldSHA, newSHA, nil
+}
+
+func headRevision(ctx context.Context, dotfiles string, logger *telemetry.Logger) (string, error) {
+	output, err := cmdexec.OutputWithLoggerAndEnv(
 		ctx,
 		logger,
 		nil,
@@ -57,37 +82,12 @@ func UpdateRepo(
 		"HEAD",
 	)
 	if err != nil {
-		slog.ErrorContext(ctx, "repository: UpdateRepo: rev-parse HEAD", "err", err)
-		return false, "", "", fmt.Errorf("running git rev-parse HEAD: %w", err)
+		slog.ErrorContext(ctx, "reading checkout revision", "err", err)
+
+		return "", fmt.Errorf("running git rev-parse HEAD: %w", err)
 	}
 
-	output, err := runDotfilesUpdate(ctx, dotfiles, logger)
-	if err != nil {
-		return false, "", "", err
-	}
-
-	oldSHA, newSHA := parsePulledLine(output)
-	if oldSHA == "" || newSHA == "" {
-		postSHA, postErr := cmdexec.OutputWithLoggerAndEnv(
-			ctx,
-			logger,
-			nil,
-			"git",
-			"-C",
-			dotfiles,
-			"rev-parse",
-			"HEAD",
-		)
-		if postErr != nil {
-			slog.ErrorContext(ctx, "repository: UpdateRepo: post rev-parse HEAD", "err", postErr)
-			return false, "", "", fmt.Errorf("running git rev-parse HEAD: %w", postErr)
-		}
-
-		oldSHA = strings.TrimSpace(preSHA)
-		newSHA = strings.TrimSpace(postSHA)
-	}
-
-	return oldSHA != newSHA, oldSHA, newSHA, nil
+	return strings.TrimSpace(output), nil
 }
 
 // UpdateGitRepoSync returns the updated revision or skips Git.
@@ -108,15 +108,11 @@ func UpdateGitRepoSync(
 	return revision, err
 }
 
-func runDotfilesUpdate(
-	ctx context.Context,
-	dotfiles string,
-	logger *telemetry.Logger,
-) (string, error) {
+func runDotfilesUpdate(ctx context.Context, dotfiles string, logger *telemetry.Logger) error {
 	layout, layoutErr := gitdir.Resolve(ctx, dotfiles, logger)
 	reason := checkDotfilesGitHealth(ctx, dotfiles, layout, logger)
 	if reason != "" {
-		return "", fmt.Errorf("skip: %s", reason)
+		return fmt.Errorf("%w: %s", errUpdateBlocked, reason)
 	}
 
 	if layoutErr == nil {
@@ -136,93 +132,25 @@ func runDotfilesUpdate(
 		"--no-recurse-submodules",
 	); err != nil {
 		slog.WarnContext(ctx, "repository: fetching origin", "err", err)
-		return "fetch failed", fmt.Errorf("running git fetch: %w", err)
+
+		return fmt.Errorf("running git fetch: %w", err)
 	}
 
 	remoteStatus := getRemoteStatus(ctx, dotfiles, "origin/main", logger)
 	logger.InfoContext(ctx, "  remote status: "+remoteStatus)
 	switch remoteStatusCode(remoteStatus) {
 	case remoteStatusUpToDate:
-		return "", nil
+		return nil
 	case remoteStatusDiverged:
-		return "", fmt.Errorf("local history diverged from origin/main, needs manual fix")
+		return errDiverged
 	case remoteStatusBehind:
-		// continue below
+		// Git checks for conflicting paths before updating the index or checkout.
 	case remoteStatusUnknown:
-		return "", fmt.Errorf("unable to determine remote status")
+		return errRemoteStatus
 	default:
-		return "", fmt.Errorf("unknown remote status: %s", remoteStatus)
+		return fmt.Errorf("%w: %s", errRemoteStatus, remoteStatus)
 	}
 
-	hasChanges, err := hasLocalChanges(ctx, dotfiles, logger)
-	if err != nil {
-		return "", err
-	}
-
-	if hasChanges {
-		conflicting, err := hasConflictingChanges(ctx, dotfiles, logger)
-		if err != nil {
-			return "", err
-		}
-
-		if conflicting {
-			return "", fmt.Errorf("upstream changes conflict with local work (overlapping files)")
-		}
-
-		if err := cmdexec.RunWithLoggerAndEnv(
-			ctx,
-			logger,
-			nil,
-			"git",
-			"-C",
-			dotfiles,
-			"stash",
-			"--include-untracked",
-		); err != nil {
-			return "", fmt.Errorf("running git stash: %w", err)
-		}
-	}
-
-	prePullHead, err := updateWithRevert(ctx, dotfiles, hasChanges, logger)
-	if err != nil {
-		return "", err
-	}
-
-	postPullHead, err := cmdexec.OutputWithLoggerAndEnv(
-		ctx,
-		logger,
-		nil,
-		"git",
-		"-C",
-		dotfiles,
-		"rev-parse",
-		"HEAD",
-	)
-	if err != nil {
-		if hasChanges {
-			_ = restoreStashedChanges(ctx, dotfiles, logger)
-		}
-
-		return "", fmt.Errorf("running git rev-parse HEAD: %w", err)
-	}
-
-	pulled := strings.TrimSpace(prePullHead) != strings.TrimSpace(postPullHead)
-	if hasChanges {
-		if err := restoreStashedChanges(ctx, dotfiles, logger); err != nil {
-			return "", err
-		}
-	}
-
-	if pulled {
-		return "pulled:" + strings.TrimSpace(prePullHead) + ":" + strings.TrimSpace(
-			postPullHead,
-		), nil
-	}
-
-	return "", nil
-}
-
-func restoreStashedChanges(ctx context.Context, dotfiles string, logger *telemetry.Logger) error {
 	if err := cmdexec.RunWithLoggerAndEnv(
 		ctx,
 		logger,
@@ -230,12 +158,15 @@ func restoreStashedChanges(ctx context.Context, dotfiles string, logger *telemet
 		"git",
 		"-C",
 		dotfiles,
-		"stash",
-		"pop",
-		"--index",
+		"merge",
+		"--ff-only",
+		"--no-autostash",
+		"--no-overwrite-ignore",
+		"origin/main",
 	); err != nil {
-		slog.ErrorContext(ctx, "repository: restoring stashed changes", "err", err)
-		return fmt.Errorf("restoring stashed changes: %w", err)
+		slog.WarnContext(ctx, "fast-forwarding dotfiles", "err", err)
+
+		return fmt.Errorf("fast-forward merge failed: %w", err)
 	}
 
 	return nil
@@ -471,136 +402,6 @@ func isMergeBaseAncestor(
 	return gitCommandSucceeds(ctx, dotfiles, "merge-base", "--is-ancestor", ancestor, descendant)
 }
 
-func hasLocalChanges(ctx context.Context, dotfiles string, logger *telemetry.Logger) (bool, error) {
-	output, err := cmdexec.OutputWithLoggerAndEnv(
-		ctx,
-		logger,
-		nil,
-		"git",
-		"-C",
-		dotfiles,
-		"status",
-		"--porcelain",
-		"--untracked-files=no",
-		"--ignore-submodules",
-	)
-	if err != nil {
-		slog.ErrorContext(ctx, "repository: hasLocalChanges: git status", "err", err)
-		return false, fmt.Errorf("running git status: %w", err)
-	}
-
-	return strings.TrimSpace(output) != "", nil
-}
-
-func hasConflictingChanges(
-	ctx context.Context,
-	dotfiles string,
-	logger *telemetry.Logger,
-) (bool, error) {
-	upstream, err := cmdexec.OutputWithLoggerAndEnv(
-		ctx,
-		logger,
-		nil,
-		"git",
-		"-C",
-		dotfiles,
-		"diff",
-		"--name-only",
-		"HEAD",
-		"origin/main",
-	)
-	if err != nil {
-		slog.ErrorContext(ctx, "repository: hasConflictingChanges: git diff", "err", err)
-		return false, fmt.Errorf("running git diff: %w", err)
-	}
-
-	localChanged, err := cmdexec.OutputWithLoggerAndEnv(
-		ctx,
-		logger,
-		nil,
-		"git",
-		"-C",
-		dotfiles,
-		"diff",
-		"--name-only",
-		"HEAD",
-	)
-	if err != nil {
-		slog.ErrorContext(ctx, "repository: hasConflictingChanges: git diff local", "err", err)
-		return false, fmt.Errorf("running git diff: %w", err)
-	}
-
-	upstreamSet := make(map[string]struct{})
-
-	for line := range strings.SplitSeq(strings.TrimSpace(upstream), "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" {
-			upstreamSet[line] = struct{}{}
-		}
-	}
-
-	for line := range strings.SplitSeq(strings.TrimSpace(localChanged), "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" {
-			if _, ok := upstreamSet[line]; ok {
-				return true, nil
-			}
-		}
-	}
-
-	return false, nil
-}
-
-func updateWithRevert(
-	ctx context.Context,
-	dotfiles string,
-	hadChanges bool,
-	logger *telemetry.Logger,
-) (string, error) {
-	prePullHead, err := cmdexec.OutputWithLoggerAndEnv(
-		ctx,
-		logger,
-		nil,
-		"git",
-		"-C",
-		dotfiles,
-		"rev-parse",
-		"HEAD",
-	)
-	if err != nil {
-		slog.ErrorContext(ctx, "repository: updateWithRevert: rev-parse HEAD", "err", err)
-		return "", fmt.Errorf("running git rev-parse HEAD: %w", err)
-	}
-
-	prePullHead = strings.TrimSpace(prePullHead)
-	if err := cmdexec.RunWithLoggerAndEnv(
-		ctx,
-		logger,
-		nil,
-		"git",
-		"-C",
-		dotfiles,
-		"merge",
-		"--ff-only",
-		"--no-overwrite-ignore",
-		"origin/main",
-	); err != nil {
-		if hadChanges {
-			if restoreErr := restoreStashedChanges(ctx, dotfiles, logger); restoreErr != nil {
-				return prePullHead, fmt.Errorf(
-					"fast-forward merge failed: %w; restoring local changes: %w",
-					err,
-					restoreErr,
-				)
-			}
-		}
-
-		return prePullHead, fmt.Errorf("fast-forward merge failed: %w", err)
-	}
-
-	return prePullHead, nil
-}
-
 func gitCommandSucceeds(ctx context.Context, worktree string, args ...string) bool {
 	commandArgs := append([]string{"-C", worktree}, args...)
 	_, err := cmdexec.OutputWithLoggerAndEnv(ctx, nil, nil, "git", commandArgs...)
@@ -644,19 +445,4 @@ func LoadOverrides() {
 			_ = os.Setenv(key, value)
 		}
 	}
-}
-
-func parsePulledLine(output string) (string, string) {
-	for line := range strings.SplitSeq(output, "\n") {
-		if after, ok := strings.CutPrefix(line, "pulled:"); ok {
-			parts := strings.SplitN(after, ":", 2)
-			if len(parts) == 2 {
-				return strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
-			}
-
-			return "", ""
-		}
-	}
-
-	return "", ""
 }

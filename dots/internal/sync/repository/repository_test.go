@@ -185,6 +185,58 @@ func TestUpdateRepoPreservesStagedParentChangesDuringFastForward(t *testing.T) {
 	}
 }
 
+func TestUpdateRepoKeepsDraftInPlaceUntilCollisionResolved(t *testing.T) {
+	parent := createParentFixture(t)
+	consumer := filepath.Join(t.TempDir(), "consumer")
+	runGit(t, parent, "clone", parent, consumer)
+	configureTestRepository(t, consumer)
+	runGit(t, consumer, "config", "merge.autoStash", "true")
+	logger := newTestLogger(t)
+
+	draft := filepath.Join(consumer, "draft.txt")
+	writeTestFile(t, draft, "local draft\n")
+	tracked := filepath.Join(consumer, "tracked.txt")
+	writeTestFile(t, tracked, "staged edit\n")
+	runGit(t, consumer, "add", "tracked.txt")
+	writeTestFile(t, tracked, "unstaged edit\n")
+	head := runGitOutput(t, consumer, "rev-parse", "HEAD")
+
+	writeTestFile(t, filepath.Join(parent, "draft.txt"), "incoming\n")
+	runGit(t, parent, "add", "draft.txt")
+	runGit(t, parent, "commit", "-m", "Add upstream draft")
+
+	for range 2 {
+		if _, _, _, err := UpdateRepo(t.Context(), consumer, logger); err == nil {
+			t.Fatal("expected the untracked draft to block the fast-forward")
+		}
+
+		if got := runGitOutput(t, consumer, "rev-parse", "HEAD"); got != head {
+			t.Fatalf("fast-forward changed HEAD from %q to %q", head, got)
+		}
+
+		if data, err := os.ReadFile(draft); err != nil || string(data) != "local draft\n" {
+			t.Fatalf("local draft = %q, error %v", data, err)
+		}
+
+		if stash := runGitOutput(t, consumer, "stash", "list"); stash != "" {
+			t.Fatalf("unexpected stash: %s", stash)
+		}
+	}
+
+	if err := os.Rename(draft, filepath.Join(consumer, "saved.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	updateRepoForTest(t, consumer, logger, true)
+	if got := runGitOutput(t, consumer, "show", ":tracked.txt"); got != "staged edit\n" {
+		t.Fatalf("staged content = %q", got)
+	}
+
+	if data, err := os.ReadFile(tracked); err != nil || string(data) != "unstaged edit\n" {
+		t.Fatalf("working copy = %q, error %v", data, err)
+	}
+}
+
 func TestUpdateRepoPreservesIgnoredParentFile(t *testing.T) {
 	parent := createParentFixture(t)
 	writeTestFile(t, filepath.Join(parent, ".gitignore"), "ignored.txt\n")
