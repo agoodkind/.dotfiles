@@ -121,6 +121,34 @@ function _load_tier1() {
     sched +0 _load_tier2
 }
 
+# Saves the styles that fzf-tab-source creates from hundreds of files.
+function _refresh_fzf_tab_source_styles() {
+    local plugin_file=$1 styles_file=$2
+    if [[ -f "$styles_file" && ! "$plugin_file" -nt "$styles_file" && ! "${plugin_file%/*}/sources" -nt "$styles_file" ]]; then
+        return 0
+    fi
+
+    local new_styles_file="$styles_file.$$"
+    if mkdir -p "${styles_file%/*}" &&
+        zsh -fc 'source "$1" && zstyle -L' fzf-tab-source "$plugin_file" >"$new_styles_file" &&
+        mv -f "$new_styles_file" "$styles_file" &&
+        zcompile "$styles_file"; then
+        return 0
+    fi
+    print -u2 "plugins.zsh: could not save fzf-tab-source styles to $styles_file; loading the plugin directly"
+    return 1
+}
+
+function _load_fzf_tab_source() {
+    local plugin_file="${ZINIT[PLUGINS_DIR]:-$HOME/.local/share/zinit/plugins}/Freed-Wu---fzf-tab-source/fzf-tab-source.plugin.zsh"
+    local styles_file="$HOME/.cache/zsh_startup/fzf_tab_source.zsh"
+    if [[ ! -f "$plugin_file" ]] || ! _refresh_fzf_tab_source_styles "$plugin_file" "$styles_file"; then
+        zinit light Freed-Wu/fzf-tab-source
+        return
+    fi
+    source "$styles_file"
+}
+
 # Tier 2: runs at next event loop pass after tier 1. Syntax highlighting and
 # fzf-tab. Things you won't need in the first ~100ms.
 function _load_tier2() {
@@ -132,7 +160,7 @@ function _load_tier2() {
     _ready_mark 2 syntax-hl
 
     zinit light Aloxaf/fzf-tab
-    zinit light Freed-Wu/fzf-tab-source
+    _load_fzf_tab_source
     if (($+commands[fzf] != 0)); then
         source <(fzf --zsh)
     fi

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestZinitDeferredLoadersWorkWithNoGlob(t *testing.T) {
@@ -39,7 +40,7 @@ function _zsh_autosuggest_bind_widgets() { :; }
 		{
 			directory: "Freed-Wu---fzf-tab-source",
 			file:      "fzf-tab-source.plugin.zsh",
-			body:      "function _dotfiles_fzf_tab_source_loaded() { :; }\n",
+			body:      "zstyle ':fzf-tab:complete:fake:*' fzf-flags loaded\n",
 		},
 		{
 			directory: "zsh-users---zsh-completions",
@@ -159,7 +160,8 @@ _require_function _zsh_autosuggest_start
 _load_tier2
 _require_function _dotfiles_zsh_syntax_loaded
 _require_function _dotfiles_fzf_tab_loaded
-_require_function _dotfiles_fzf_tab_source_loaded
+zstyle -s ':fzf-tab:complete:fake:test' fzf-flags fzf_tab_source_flags
+_require_value "fzf-tab-source style" "loaded" "$fzf_tab_source_flags"
 _require_value "emacs tab widget" "_dotfiles_tab_complete_or_accept" "$(_bound_widget emacs)"
 _require_value "viins tab widget" "_dotfiles_tab_complete_or_accept" "$(_bound_widget viins)"
 
@@ -274,6 +276,173 @@ print -rn -- "$BUFFER"
 
 				if string(output) != testCase.expected {
 					t.Fatalf("line after Tab = %q, expected %q", output, testCase.expected)
+				}
+			},
+		)
+	}
+}
+
+func TestFzfTabSourceStylesRefreshAfterPluginChange(t *testing.T) {
+	repoRoot := repositoryRoot(t)
+	homeDirectory := t.TempDir()
+	pluginDirectory := filepath.Join(
+		homeDirectory,
+		".local",
+		"share",
+		"zinit",
+		"plugins",
+		"Freed-Wu---fzf-tab-source",
+	)
+	sourcesDirectory := filepath.Join(pluginDirectory, "sources")
+
+	if err := os.MkdirAll(sourcesDirectory, 0o755); err != nil {
+		t.Fatalf("creating fake plugin directory: %v", err)
+	}
+
+	pluginPath := filepath.Join(pluginDirectory, "fzf-tab-source.plugin.zsh")
+	loadStyle := func(flags string) string {
+		t.Helper()
+
+		plugin := "zstyle ':fzf-tab:complete:fake:*' fzf-flags " + flags + "\n"
+		if err := os.WriteFile(pluginPath, []byte(plugin), 0o644); err != nil {
+			t.Fatalf("writing fake plugin: %v", err)
+		}
+
+		past := time.Now().Add(-time.Hour)
+		if err := os.Chtimes(pluginPath, past, past); err != nil {
+			t.Fatalf("setting fake plugin time: %v", err)
+		}
+
+		cmd := exec.Command(
+			"zsh",
+			"-fc",
+			`source "$DOTDOTFILES/zshrc/core/plugins.zsh"
+_load_fzf_tab_source
+zstyle -s ':fzf-tab:complete:fake:test' fzf-flags flags
+print -rn -- "$flags"`,
+		)
+		cmd.Env = append(os.Environ(), "DOTDOTFILES="+repoRoot, "HOME="+homeDirectory)
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("loading fzf-tab-source styles: %v\n%s", err, output)
+		}
+
+		return string(output)
+	}
+
+	setSourcesTime := func(modified time.Time) {
+		t.Helper()
+
+		if err := os.Chtimes(sourcesDirectory, modified, modified); err != nil {
+			t.Fatalf("setting sources time: %v", err)
+		}
+	}
+
+	setSourcesTime(time.Now().Add(-time.Hour))
+
+	if flags := loadStyle("first"); flags != "first" {
+		t.Fatalf("first load = %q, expected first", flags)
+	}
+
+	if flags := loadStyle("second"); flags != "first" {
+		t.Fatalf("load without a newer plugin = %q, expected the saved first", flags)
+	}
+
+	setSourcesTime(time.Now().Add(time.Hour))
+
+	if flags := loadStyle("second"); flags != "second" {
+		t.Fatalf("load after a sources change = %q, expected second", flags)
+	}
+}
+
+func TestGitHubTokenIsReadyForFirstCommand(t *testing.T) {
+	repoRoot := repositoryRoot(t)
+	binDirectory := t.TempDir()
+	// The fake gh prints an inherited token first, as gh does.
+	fakeGh := `#!/usr/bin/env bash
+printf '%s' "${GH_TOKEN:-$FAKE_KEYRING_TOKEN}"
+[[ -n "$FAKE_KEYRING_TOKEN" ]]
+`
+	if err := os.WriteFile(filepath.Join(binDirectory, "gh"), []byte(fakeGh), 0o755); err != nil {
+		t.Fatalf("writing fake gh binary: %v", err)
+	}
+
+	// Zsh runs preexec hooks before the second line of a script file.
+	loadSecrets := `source "$DOTDOTFILES/zshrc/core/secrets.zsh"; print -r -- "startup=$GH_TOKEN,$GITHUB_TOKEN"
+print -r -- "command=$GH_TOKEN,$GITHUB_TOKEN hooks=${#preexec_functions}"
+`
+	scriptPath := filepath.Join(t.TempDir(), "secrets.zsh")
+	if err := os.WriteFile(scriptPath, []byte(loadSecrets), 0o755); err != nil {
+		t.Fatalf("writing secrets script: %v", err)
+	}
+
+	lookupError := "secrets.zsh: gh auth token failed; GH_TOKEN and GITHUB_TOKEN are unset (run gh auth status)\n"
+	cases := []struct {
+		name         string
+		arguments    []string
+		interactive  string
+		keyringToken string
+		expected     string
+	}{
+		{
+			name:         "interactive shell receives the token before its first command",
+			arguments:    []string{"-f", scriptPath},
+			interactive:  "1",
+			keyringToken: "current",
+			expected:     "startup=,\ncommand=current,current hooks=0\n",
+		},
+		{
+			name:         "interactive shell reports a failed lookup",
+			arguments:    []string{"-f", scriptPath},
+			interactive:  "1",
+			keyringToken: "",
+			expected:     "startup=,\n" + lookupError + "command=, hooks=0\n",
+		},
+		{
+			name:         "one-command shell loads the token during startup",
+			arguments:    []string{"-fc", loadSecrets},
+			interactive:  "1",
+			keyringToken: "current",
+			expected:     "startup=current,current\ncommand=current,current hooks=0\n",
+		},
+		{
+			name:         "agent shell loads the token during startup",
+			arguments:    []string{"-f", scriptPath},
+			interactive:  "0",
+			keyringToken: "current",
+			expected:     "startup=current,current\ncommand=current,current hooks=0\n",
+		},
+		{
+			name:         "agent shell clears an inherited token after a failed lookup",
+			arguments:    []string{"-f", scriptPath},
+			interactive:  "0",
+			keyringToken: "",
+			expected:     lookupError + "startup=,\ncommand=, hooks=0\n",
+		},
+	}
+
+	for _, testCase := range cases {
+		t.Run(
+			testCase.name,
+			func(t *testing.T) {
+				cmd := exec.Command("zsh", testCase.arguments...)
+				cmd.Env = append(
+					os.Environ(),
+					"DOTDOTFILES="+repoRoot,
+					"DOTFILES_INTERACTIVE="+testCase.interactive,
+					"FAKE_KEYRING_TOKEN="+testCase.keyringToken,
+					"GH_TOKEN=inherited",
+					"GITHUB_TOKEN=inherited",
+					"HOME="+t.TempDir(),
+					"PATH="+binDirectory+string(os.PathListSeparator)+os.Getenv("PATH"),
+				)
+				output, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("loading secrets: %v\n%s", err, output)
+				}
+
+				if string(output) != testCase.expected {
+					t.Fatalf("output = %q, expected %q", output, testCase.expected)
 				}
 			},
 		)
