@@ -18,13 +18,24 @@ import (
 )
 
 const (
-	dotsEphemeralRunEnvKey = "DOTS_EPHEMERAL_RUN"
-	preCommitEvent         = "pre-commit"
-	nativePreCommitHook    = "dotfiles-pre-commit"
-	nativePreCommitKey     = "hook." + nativePreCommitHook
-	nativePreCommitCmd     = nativePreCommitKey + ".command"
-	nativePreCommitEvent   = nativePreCommitKey + ".event"
+	dotsEphemeralRunEnvKey    = "DOTS_EPHEMERAL_RUN"
+	preCommitEvent            = "pre-commit"
+	referenceTransactionEvent = "reference-transaction"
+	nativeHookPrefix          = "dotfiles-"
 )
+
+type nativeHook struct {
+	event   string
+	command string
+}
+
+func (hook nativeHook) name() string {
+	return nativeHookPrefix + hook.event
+}
+
+func (hook nativeHook) configKey(setting string) string {
+	return "hook." + hook.name() + "." + setting
+}
 
 var (
 	errGitHookVersion = errors.New(
@@ -84,7 +95,15 @@ func installNativeGitHooks(ctx context.Context, dotfiles string, logger *telemet
 		return err
 	}
 
-	return syncNativePreCommit(ctx, dotfiles, binary, logger)
+	return syncNativeHooks(
+		ctx,
+		dotfiles,
+		[]nativeHook{
+			{event: preCommitEvent, command: gitHookCommand(binary, dotfiles)},
+			{event: referenceTransactionEvent, command: referenceTransactionCommand(dotfiles)},
+		},
+		logger,
+	)
 }
 
 func setDefaultGlobalHooksPath(ctx context.Context, hooks string) error {
@@ -197,46 +216,61 @@ func gitHookCommand(binary, dotfiles string) string {
 	return "DOTDOTFILES=" + shellSingleQuote(dotfiles) + " " + command
 }
 
-// RemoveNativePreCommit unregisters the dotfiles pre-commit hook.
-// Uninstall unregisters the hook before deleting the binary.
+func referenceTransactionCommand(dotfiles string) string {
+	script := shellSingleQuote(
+		filepath.Join(dotfiles, "git-global-hooks", "reference-transaction-policy.sh"),
+	)
+
+	return "test ! -x " + script + " || exec " + script
+}
+
+// RemoveNativeHooks unregisters the dotfiles hooks from global Git settings.
+// Uninstall unregisters the hooks before deleting the binary.
 //
 // Example:
 //
-//	if err := RemoveNativePreCommit(ctx); err != nil {
+//	if err := RemoveNativeHooks(ctx); err != nil {
 //		return err
 //	}
-func RemoveNativePreCommit(ctx context.Context) error {
-	for _, key := range []string{nativePreCommitEvent, nativePreCommitCmd} {
-		values, err := readHookConfig(ctx, "", "--global", "--get-all", key)
-		if err != nil {
-			return err
-		}
+func RemoveNativeHooks(ctx context.Context) error {
+	for _, event := range []string{preCommitEvent, referenceTransactionEvent} {
+		hook := nativeHook{event: event, command: ""}
 
-		if len(values) == 0 {
-			continue
-		}
-
-		if _, err := hookGitOutput(ctx, "", "config", "--global", "--unset-all", key); err != nil {
-			return err
+		for _, key := range []string{hook.configKey("event"), hook.configKey("command")} {
+			if err := removeGlobalHookConfig(ctx, key); err != nil {
+				return err
+			}
 		}
 	}
 
 	return nil
 }
 
-func syncNativePreCommit(
-	ctx context.Context,
-	dotfiles string,
-	binary string,
-	logger *telemetry.Logger,
-) error {
-	command := gitHookCommand(binary, dotfiles)
-	if err := setGlobalHookConfig(ctx, nativePreCommitCmd, command); err != nil {
+func removeGlobalHookConfig(ctx context.Context, key string) error {
+	values, err := readHookConfig(ctx, "", "--global", "--get-all", key)
+	if err != nil || len(values) == 0 {
 		return err
 	}
 
-	if err := setGlobalHookConfig(ctx, nativePreCommitEvent, preCommitEvent); err != nil {
-		return err
+	_, err = hookGitOutput(ctx, "", "config", "--global", "--unset-all", key)
+
+	return err
+}
+
+func syncNativeHooks(
+	ctx context.Context,
+	dotfiles string,
+	hooks []nativeHook,
+	logger *telemetry.Logger,
+) error {
+	for _, hook := range hooks {
+		if err := setGlobalHookConfig(ctx, hook.configKey("command"), hook.command); err != nil {
+			return err
+		}
+
+		if err := setGlobalHookConfig(ctx, hook.configKey("event"), hook.event); err != nil {
+			return err
+		}
 	}
 
 	repositories, err := configuredHookRepositories(ctx, dotfiles)
@@ -245,18 +279,17 @@ func syncNativePreCommit(
 	}
 
 	for _, repository := range repositories {
-		if err := verifyNativePreCommit(ctx, repository, command); err != nil {
-			return err
+		for _, hook := range hooks {
+			if err := verifyNativeHook(ctx, repository, hook); err != nil {
+				return err
+			}
 		}
 	}
 
 	if logger != nil {
 		logger.InfoContext(
 			ctx,
-			fmt.Sprintf(
-				"Verified the configured pre-commit hook in %d repositories",
-				len(repositories),
-			),
+			fmt.Sprintf("Verified the configured Git hooks in %d repositories", len(repositories)),
 		)
 	}
 
@@ -370,39 +403,47 @@ func hasHookRepository(ctx context.Context, path string) (bool, error) {
 	return true, nil
 }
 
-func verifyNativePreCommit(ctx context.Context, repository, expectedCommand string) error {
-	output, err := hookGitOutput(ctx, repository, "hook", "list", "-z", preCommitEvent)
+func verifyNativeHook(ctx context.Context, repository string, hook nativeHook) error {
+	output, err := hookGitOutput(ctx, repository, "hook", "list", "-z", hook.event)
 	if err != nil {
 		slog.WarnContext(
 			ctx,
-			"cannot verify the pre-commit hook",
+			"cannot verify the Git hook",
+			"hook",
+			hook.name(),
 			"repository",
 			repository,
 			"err",
 			err,
 		)
 
-		return fmt.Errorf("cannot verify the configured pre-commit hook in %q: %w", repository, err)
+		return fmt.Errorf(
+			"cannot verify the configured %s hook in %q: %w",
+			hook.event,
+			repository,
+			err,
+		)
 	}
 
-	if !slices.Contains(strings.Split(output, "\x00"), nativePreCommitHook) {
+	if !slices.Contains(strings.Split(output, "\x00"), hook.name()) {
 		return fmt.Errorf(
 			"hook %s is not active in %q; %w",
-			nativePreCommitHook,
+			hook.name(),
 			repository,
 			errHookNotSelected,
 		)
 	}
 
-	commands, err := readHookConfig(ctx, repository, "--get", nativePreCommitCmd)
+	commandKey := hook.configKey("command")
+	commands, err := readHookConfig(ctx, repository, "--get", commandKey)
 	if err != nil {
 		return err
 	}
 
-	if !slices.Equal(commands, []string{expectedCommand}) {
+	if !slices.Equal(commands, []string{hook.command}) {
 		return fmt.Errorf(
 			"unexpected value for %s in %q; %w",
-			nativePreCommitCmd,
+			commandKey,
 			repository,
 			errHookCommandChanged,
 		)

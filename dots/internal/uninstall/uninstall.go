@@ -98,7 +98,7 @@ func runUninstall(ctx context.Context, purgePackages bool) error {
 	removeCodexConfig(ctx, dotfiles)
 	removeGeminiConfig(ctx)
 	removeCopilotConfig(ctx, dotfiles)
-	if err := workspace.RemoveNativePreCommit(ctx); err != nil {
+	if err := workspace.RemoveNativeHooks(ctx); err != nil {
 		slog.WarnContext(ctx, "cannot unregister the native pre-commit hook", "err", err)
 
 		return fmt.Errorf("cannot unregister the native pre-commit hook: %w", err)

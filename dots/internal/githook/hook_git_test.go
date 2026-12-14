@@ -72,13 +72,71 @@ func TestCursorCanAddWorktreeButCannotSwitchItToDefault(t *testing.T) {
 	assertGitOutput(t, linked, "linked-feature", "branch", "--show-current")
 }
 
-func TestWorktreeInsideRepositoryClaudeFolderIsRefused(t *testing.T) {
+func TestWorktreeInsideItsOwnRepositoryIsRefused(t *testing.T) {
 	repo := newSeededRepo(t)
+	root := filepath.Dir(repo)
 	enableGlobalHooks(t, repo)
-	linked := filepath.Join(repo, "tools", ".claude", "worktrees", "feature")
+	mustGit(t, repo, "config", "--global", "--unset", protectedBranchPathKey)
+	mustGit(t, repo, "config", "core.hooksPath", filepath.Join(root, "missing-hooks"))
 
-	assertGitRefusal(t, repo, msgClaudeWorktree, "worktree", "add", "-b", "feature", linked)
-	assertWorktreeRemoved(t, repo, linked)
+	for _, folder := range []string{".claude", "other"} {
+		nested := filepath.Join(repo, folder, "nested")
+		assertGitRefusal(t, repo, msgNestedWorktree, "worktree", "add", "-b", "nested", nested)
+		assertWorktreeRemoved(t, repo, nested)
+		assertGitOutput(t, repo, "main", "branch", "--format=%(refname:short)")
+	}
+
+	linked := filepath.Join(root, "linked")
+	mustGit(t, repo, "worktree", "add", "-b", "feature", linked)
+
+	for _, scenario := range [][2]string{
+		{linked, filepath.Join(linked, "nested")},
+		{linked, filepath.Join(repo, "nested")},
+		{repo, filepath.Join(linked, "nested")},
+	} {
+		assertGitRefusal(
+			t,
+			scenario[0],
+			msgNestedWorktree,
+			"worktree",
+			"add",
+			"--detach",
+			scenario[1],
+		)
+	}
+}
+
+func TestWorktreeInsideAnotherRepositoryIsAllowed(t *testing.T) {
+	repo := newSeededRepo(t)
+	root := filepath.Dir(repo)
+	other := filepath.Join(root, "other")
+	mustGit(t, root, "init", "--quiet", other)
+	enableGlobalHooks(t, repo)
+
+	linked := filepath.Join(other, ".claude", "linked")
+	mustGit(t, repo, "worktree", "add", "-b", "feature", linked)
+	assertGitOutput(t, linked, "feature", "branch", "--show-current")
+}
+
+func TestWorktreeBesideBareRepositoryIsAllowed(t *testing.T) {
+	repo := newSeededRepo(t)
+	project := filepath.Join(filepath.Dir(repo), "project")
+	mustGit(t, repo, "clone", "--quiet", "--bare", repo, filepath.Join(project, ".bare"))
+	writeTestFile(t, filepath.Join(project, ".git"), "gitdir: ./.bare\n")
+	enableGlobalHooks(t, repo)
+
+	linked := filepath.Join(project, "feature")
+	mustGit(t, project, "worktree", "add", "-b", "feature", linked)
+	assertGitOutput(t, linked, "feature", "branch", "--show-current")
+	assertGitRefusal(
+		t,
+		project,
+		msgNestedWorktree,
+		"worktree",
+		"add",
+		"--detach",
+		filepath.Join(linked, "nested"),
+	)
 }
 
 func TestClaudeWorksDirectlyInAllowedRepository(t *testing.T) {
@@ -91,47 +149,9 @@ func TestClaudeWorksDirectlyInAllowedRepository(t *testing.T) {
 	mustGit(t, repo, "switch", "-c", "direct-feature")
 	mustGit(t, repo, "switch", "main")
 
-	for _, folder := range []string{".claude", "other"} {
-		linked := filepath.Join(repo, folder, "worktrees", "feature")
-		assertGitRefusal(t, repo, msgDirectWorkWorktree, "worktree", "add", "-b", "blocked", linked)
-		assertWorktreeRemoved(t, repo, linked)
-		assertGitOutput(t, repo, "", "branch", "--list", "blocked")
-	}
-
 	linked := filepath.Join(filepath.Dir(repo), "linked")
 	mustGit(t, repo, "worktree", "add", "-b", "feature", linked)
 	assertGitOutput(t, linked, "feature", "branch", "--show-current")
-	assertGitRefusal(
-		t,
-		linked,
-		msgDirectWorkWorktree,
-		"worktree",
-		"add",
-		"--detach",
-		filepath.Join(linked, "nested"),
-	)
-}
-
-func TestDotfilesHookFolderRefusesWorktreeInsideRepository(t *testing.T) {
-	repo := newSeededRepo(t)
-	enableGlobalHooks(t, repo)
-	sharedHooks := gitOutputForTest(t, repo, "config", "--global", "core.hooksPath")
-	t.Setenv("DOTDOTFILES", filepath.Dir(sharedHooks))
-	mustGit(t, repo, "config", "--global", directWorkPathKey, repo)
-
-	dotfilesHooks := filepath.Join(sourceRootForTest(), ".githooks")
-	mustGit(t, repo, "config", "core.hooksPath", dotfilesHooks)
-	if err := os.Symlink(
-		filepath.Join(dotfilesHooks, "reference-transaction"),
-		filepath.Join(repo, ".git", "hooks", "reference-transaction"),
-	); err != nil {
-		t.Fatal(err)
-	}
-
-	linked := filepath.Join(repo, ".claude", "worktrees", "feature")
-	assertGitRefusal(t, repo, msgDirectWorkWorktree, "worktree", "add", "-b", "feature", linked)
-	assertWorktreeRemoved(t, repo, linked)
-	assertGitOutput(t, repo, "main", "branch", "--format=%(refname:short)")
 }
 
 func TestClaudeCommitsToProtectedMainOnlyInAllowedRepository(t *testing.T) {
@@ -245,7 +265,7 @@ func TestRefusedWorktreeDeletesOnlyTheBranchItCreated(t *testing.T) {
 			scenario.name,
 			func(t *testing.T) {
 				args := append([]string{"worktree", "add"}, scenario.args...)
-				assertGitRefusal(t, repo, msgClaudeWorktree, args...)
+				assertGitRefusal(t, repo, msgNestedWorktree, args...)
 				assertWorktreeRemoved(t, repo, linked)
 				assertGitOutput(
 					t,
@@ -470,7 +490,14 @@ func enableGlobalHooks(t *testing.T, repo string) {
 	t.Helper()
 	root := filepath.Dir(os.Getenv("GIT_CONFIG_GLOBAL"))
 	binary := dotsBinaryForTest(t)
-	mustGit(t, repo, "config", "--global", "core.hooksPath", referenceHooksForTest(t))
+	hooks := referenceHooksForTest(t)
+	mustGit(t, repo, "config", "--global", "core.hooksPath", hooks)
+	registerNativeHook(
+		t,
+		repo,
+		"reference-transaction",
+		filepath.Join(hooks, "reference-transaction-policy.sh"),
+	)
 	mustGit(t, repo, "config", "--global", "goodkind.protectedBranchEnforcePath", root)
 	t.Setenv("DOTS_BINARY", binary)
 	t.Setenv("DOTS_BINARY_DIR", filepath.Dir(binary))
@@ -503,15 +530,21 @@ func enableNativePreCommit(t *testing.T, repo string, dependencies ...string) {
 		return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
 	}
 	command := "PATH=" + quote(bin) + " " + quote(binary) + " git-hook pre-commit"
-	mustGit(t, repo, "config", "--global", "hook.dotfiles-pre-commit.event", "pre-commit")
-	mustGit(t, repo, "config", "--global", "hook.dotfiles-pre-commit.command", command)
-	output, err := runGitResult(t, repo, "hook", "list", "-z", "pre-commit")
+	registerNativeHook(t, repo, "pre-commit", command)
+}
+
+func registerNativeHook(t *testing.T, repo string, event string, command string) {
+	t.Helper()
+	name := "dotfiles-" + event
+	mustGit(t, repo, "config", "--global", "hook."+name+".event", event)
+	mustGit(t, repo, "config", "--global", "hook."+name+".command", command)
+	output, err := runGitResult(t, repo, "hook", "list", "-z", event)
 	if err != nil && strings.Contains(output, "usage: git hook") {
 		t.Skip("Git 2.54 or newer is required for configured hooks")
 	}
 
-	if err != nil || !slices.Contains(strings.Split(output, "\x00"), "dotfiles-pre-commit") {
-		t.Fatalf("Git did not select the configured pre-commit hook: %v\n%s", err, output)
+	if err != nil || !slices.Contains(strings.Split(output, "\x00"), name) {
+		t.Fatalf("Git did not select the configured %s hook: %v\n%s", event, err, output)
 	}
 }
 
@@ -628,6 +661,7 @@ func referenceHooksForTest(t *testing.T) string {
 
 	for _, name := range []string{
 		"reference-transaction",
+		"reference-transaction-policy.sh",
 		"pre-rebase",
 		"chain-hook.sh",
 		"protected-branch-policy.sh",

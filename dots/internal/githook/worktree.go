@@ -17,15 +17,24 @@ import (
 )
 
 const (
-	claudeFolder     = ".claude"
 	createdBranchDir = "dots-new-worktree-branches"
 	hookCallerPIDKey = "DOTS_GIT_HOOK_CALLER_PID"
 )
 
 var fixedTemporaryRoots = []string{"/tmp", "/private/tmp"}
 
-func settleNewWorktree(ctx context.Context, update refUpdate, refusal *RefusalError) error {
+func applyNewWorktree(
+	ctx context.Context,
+	worktreePath string,
+	update refUpdate,
+	protected bool,
+) error {
 	branch, err := takeCreatedBranch(ctx, update)
+	if err != nil {
+		return err
+	}
+
+	refusal, err := newWorktreeRefusal(ctx, worktreePath, protected)
 	if err != nil {
 		return err
 	}
@@ -99,62 +108,84 @@ func takeCreatedBranch(ctx context.Context, update refUpdate) (string, error) {
 	return branch, nil
 }
 
-func directWorkWorktreeRefusal(worktreePath string) *RefusalError {
-	if !insideRepository(filepath.Dir(canonicalGitPath(worktreePath))) {
-		return nil
-	}
-
-	return refuse(msgDirectWorkWorktree, hintDirectWorkWorktree)
-}
-
-func newWorktreeRefusal(worktreePath string) *RefusalError {
+func newWorktreeRefusal(
+	ctx context.Context,
+	worktreePath string,
+	protected bool,
+) (*RefusalError, error) {
 	temporaryPath := filepath.Join(os.TempDir(), filepath.Base(worktreePath))
 	temporaryHint := fmt.Sprintf(hintTemporaryWorktree, temporaryPath)
 
-	if claudeFolderInRepository(worktreePath) {
-		return refuse(msgClaudeWorktree, temporaryHint)
+	nested, err := insideOwnCheckout(ctx, worktreePath)
+	if err != nil {
+		return nil, err
 	}
 
-	if !agentenv.Active() || interactiveTerminal() || insideTemporaryDir(worktreePath) {
-		return nil
+	if nested {
+		return refuse(msgNestedWorktree, temporaryHint), nil
 	}
 
-	return refuse(msgWorktreeOutsideTemporaryDir, temporaryHint)
+	if !protected || !agentenv.Active() || interactiveTerminal() ||
+		insideTemporaryDir(worktreePath) {
+		return nil, nil
+	}
+
+	return refuse(msgWorktreeOutsideTemporaryDir, temporaryHint), nil
 }
 
-func claudeFolderInRepository(path string) bool {
-	segments := strings.Split(filepath.Clean(path), string(filepath.Separator))
-	for index, segment := range segments {
-		if segment != claudeFolder {
+func insideOwnCheckout(ctx context.Context, worktreePath string) (bool, error) {
+	commonDir, err := gitCommonDir(ctx)
+	if err != nil {
+		return false, err
+	}
+
+	env, err := envWithoutRepository(ctx)
+	if err != nil {
+		return false, err
+	}
+
+	commonDir = canonicalGitPath(commonDir)
+	dir := canonicalGitPath(worktreePath)
+
+	for parent := filepath.Dir(dir); parent != dir; parent = filepath.Dir(dir) {
+		dir = parent
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
 			continue
 		}
 
-		parent := strings.Join(segments[:index], string(filepath.Separator))
-		if parent == "" {
-			parent = string(filepath.Separator)
-		}
-
-		if insideRepository(parent) {
-			return true
+		if checkoutCommonDir(ctx, env, dir) == commonDir {
+			return true, nil
 		}
 	}
 
-	return false
+	return false, nil
 }
 
-func insideRepository(dir string) bool {
-	for {
-		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
-			return true
-		}
+func checkoutCommonDir(ctx context.Context, env []string, dir string) string {
+	command := exec.CommandContext(
+		ctx,
+		"git",
+		"-C",
+		dir,
+		"rev-parse",
+		"--path-format=absolute",
+		"--is-inside-work-tree",
+		"--git-common-dir",
+	)
+	command.Env = env
+	output, err := command.Output()
+	if err != nil {
+		slog.WarnContext(ctx, "cannot inspect a parent repository", "path", dir, "err", err)
 
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return false
-		}
-
-		dir = parent
+		return ""
 	}
+
+	insideWorkTree, commonDir, _ := strings.Cut(strings.TrimSpace(string(output)), "\n")
+	if insideWorkTree != "true" {
+		return ""
+	}
+
+	return canonicalGitPath(commonDir)
 }
 
 func interactiveTerminal() bool {

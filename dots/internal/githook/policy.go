@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 )
 
 const (
@@ -11,7 +12,16 @@ const (
 	preparedState  = "prepared"
 )
 
-var errUnknownCheckout = errors.New("cannot identify the worktree for the proposed HEAD change")
+const (
+	branchPolicyKey       = "DOTS_BRANCH_POLICY"
+	protectedBranchPolicy = "protected"
+	noBranchPolicy        = "none"
+)
+
+var (
+	errUnknownCheckout     = errors.New("cannot identify the worktree for the proposed HEAD change")
+	errUnknownBranchPolicy = errors.New("set DOTS_BRANCH_POLICY to protected or none")
+)
 
 // ReferenceTransaction checks Git reference updates before Git commits them.
 //
@@ -31,20 +41,27 @@ func ReferenceTransaction(ctx context.Context, state string, stdin io.Reader) er
 		return nil
 	}
 
+	policy := os.Getenv(branchPolicyKey)
+	if policy != protectedBranchPolicy && policy != noBranchPolicy {
+		return errUnknownBranchPolicy
+	}
+
+	protected := policy == protectedBranchPolicy
+
 	updates, err := readRefUpdates(ctx, stdin)
 	if err != nil {
 		return err
 	}
 
 	for _, update := range updates {
-		if state == preparingState && isStashRef(update.refName) {
+		if protected && state == preparingState && isStashRef(update.refName) {
 			if err := applyStashUpdate(ctx); err != nil {
 				return err
 			}
 		}
 
 		if state == preparedState && update.refName == headRef {
-			if err := applyHeadUpdate(ctx, update); err != nil {
+			if err := applyHeadUpdate(ctx, update, protected); err != nil {
 				return err
 			}
 		}
@@ -54,11 +71,6 @@ func ReferenceTransaction(ctx context.Context, state string, stdin io.Reader) er
 }
 
 func applyStashUpdate(ctx context.Context) error {
-	direct, err := directWorkRepository(ctx)
-	if err != nil || direct {
-		return err
-	}
-
 	layout := inspectRepo(ctx)
 	if layout.primary && primaryMutationsBlocked(ctx) {
 		return refuse(msgPrimaryStash, hintPrimaryStash)
@@ -67,22 +79,12 @@ func applyStashUpdate(ctx context.Context) error {
 	return nil
 }
 
-func applyHeadUpdate(ctx context.Context, update refUpdate) error {
-	direct, err := directWorkRepository(ctx)
-	if err != nil {
-		return err
-	}
-
+func applyHeadUpdate(ctx context.Context, update refUpdate, protected bool) error {
 	if worktreePath, created := newWorktreePath(ctx, update); created {
-		refusal := newWorktreeRefusal
-		if direct {
-			refusal = directWorkWorktreeRefusal
-		}
-
-		return settleNewWorktree(ctx, update, refusal(worktreePath))
+		return applyNewWorktree(ctx, worktreePath, update, protected)
 	}
 
-	if direct || !checkoutHarnessActive() {
+	if !protected || !checkoutHarnessActive() {
 		return nil
 	}
 

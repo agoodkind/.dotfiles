@@ -156,6 +156,27 @@ func TestNativePreCommitInstallation(t *testing.T) {
 		runNativeHookGit(t, repository, "commit", "--allow-empty", "-m", "Check installed hooks")
 	}
 
+	nested := filepath.Join(repository, "nested")
+	addNested := exec.CommandContext(
+		t.Context(),
+		"git",
+		"-C",
+		repository,
+		"worktree",
+		"add",
+		"-b",
+		"nested",
+		nested,
+	)
+	if output, err := addNested.CombinedOutput(); err == nil ||
+		!strings.Contains(string(output), "inside that repository") {
+		t.Fatalf("nested worktree error = %v, want a refusal:\n%s", err, output)
+	}
+
+	if got := runNativeHookGit(t, repository, "branch", "--list", "nested"); got != "" {
+		t.Fatalf("branch after the refusal: %q", got)
+	}
+
 	log, err := os.ReadFile(filepath.Join(repository, "hook-log"))
 	if err != nil || string(log) != "ran\nran\n" {
 		t.Fatalf("local hook ran %q: %v", log, err)
@@ -219,7 +240,7 @@ func TestNativePreCommitInstallation(t *testing.T) {
 	}
 
 	for range 2 {
-		if err := RemoveNativePreCommit(t.Context()); err != nil {
+		if err := RemoveNativeHooks(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -233,6 +254,16 @@ func TestNativePreCommitInstallation(t *testing.T) {
 		"pre-commit",
 	); got != "hook from hookdir\x00" {
 		t.Fatalf("effective hooks after uninstall: %q", got)
+	}
+
+	if got := runNativeHookGit(
+		t,
+		dotfiles,
+		"config",
+		"--global",
+		"--list",
+	); strings.Contains(got, "hook.dotfiles-") {
+		t.Fatalf("dotfiles hooks after uninstall: %q", got)
 	}
 
 	if got := runNativeHookGit(
@@ -379,7 +410,12 @@ func isolateNativeHookGit(t *testing.T) (string, string) {
 
 	dotfiles := filepath.Join(home, "dotfiles with spaces")
 	runNativeHookGit(t, home, "init", dotfiles)
-	if err := os.Mkdir(filepath.Join(dotfiles, "git-global-hooks"), 0o755); err != nil {
+	sharedHooks, err := filepath.Abs(filepath.Join("..", "..", "..", "..", "git-global-hooks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Symlink(sharedHooks, filepath.Join(dotfiles, "git-global-hooks")); err != nil {
 		t.Fatal(err)
 	}
 

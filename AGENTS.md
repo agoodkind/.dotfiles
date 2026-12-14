@@ -182,8 +182,8 @@ background work.
 ### Agent worktree placement
 
 Agents can edit and commit directly on the default branch in `~/.dotfiles`.
-The global Git hook refuses worktrees inside the repository, including worktrees
-in `.claude`.
+In every Git repository, the global Git hook refuses a worktree of that repository
+inside one of its own checkouts, including worktrees in `.claude`.
 
 When creating a git worktree for isolated work, prefer a path-based directory
 under `~/.worktrees`. Encode the repository root absolute path in a

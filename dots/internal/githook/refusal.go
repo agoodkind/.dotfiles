@@ -14,9 +14,7 @@ const (
 )
 
 const (
-	msgDirectWorkWorktree          = "error: cannot create a worktree inside a repository."
-	hintDirectWorkWorktree         = "  Work directly in the repository, or create the worktree outside it."
-	msgClaudeWorktree              = "error: cannot create a worktree inside a .claude folder of a repository."
+	msgNestedWorktree              = "error: cannot create a worktree of a repository inside that repository."
 	msgWorktreeOutsideTemporaryDir = "error: agent harness cannot create a worktree outside the OS temp directory."
 	hintTemporaryWorktree          = "  Git did not create the worktree. Create it at `%s`."
 	hintBranchNotDeleted           = "  Git could not delete the new branch %s: %s"

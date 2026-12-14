@@ -210,19 +210,9 @@ func pinnedSubmoduleCheckout(ctx context.Context, commit string) bool {
 // index. The command clears the submodule's Git environment before it reads
 // the superproject.
 func superprojectGitlink(ctx context.Context, superproject string, path string) (string, bool) {
-	localVars, err := gitOutput(ctx, "rev-parse", "--local-env-vars")
+	env, err := envWithoutRepository(ctx)
 	if err != nil {
 		return "", false
-	}
-
-	cleared := strings.Fields(localVars)
-
-	env := make([]string, 0, len(os.Environ()))
-	for _, entry := range os.Environ() {
-		name, _, _ := strings.Cut(entry, "=")
-		if !slices.Contains(cleared, name) {
-			env = append(env, entry)
-		}
 	}
 
 	// -z keeps paths unquoted, since ls-files otherwise C-quotes non-ASCII
@@ -273,6 +263,25 @@ func superprojectGitlink(ctx context.Context, superproject string, path string) 
 	}
 
 	return fields[1], true
+}
+
+func envWithoutRepository(ctx context.Context) ([]string, error) {
+	localVars, err := gitOutput(ctx, "rev-parse", "--local-env-vars")
+	if err != nil {
+		return nil, err
+	}
+
+	cleared := strings.Fields(localVars)
+
+	env := make([]string, 0, len(os.Environ()))
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		if !slices.Contains(cleared, name) {
+			env = append(env, entry)
+		}
+	}
+
+	return env, nil
 }
 
 func gitCommonDir(ctx context.Context) (string, error) {
