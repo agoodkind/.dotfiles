@@ -18,6 +18,7 @@ const (
 	msgWorktreeOutsideTemporaryDir = "error: agent harness cannot create a worktree outside the OS temp directory."
 	hintTemporaryWorktree          = "  Git did not create the worktree. Create it at `%s`."
 	hintBranchNotDeleted           = "  Git could not delete the new branch %s: %s"
+	hintFoldersNotDeleted          = "  The hook could not delete the new folders: %v"
 )
 
 // RefusalError is a policy block. Git should print the message and exit 1.

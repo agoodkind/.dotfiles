@@ -80,8 +80,8 @@ func applyStashUpdate(ctx context.Context) error {
 }
 
 func applyHeadUpdate(ctx context.Context, update refUpdate, protected bool) error {
-	if worktreePath, created := newWorktreePath(ctx, update); created {
-		return applyNewWorktree(ctx, worktreePath, update, protected)
+	if worktree, created := findNewWorktree(ctx, update); created {
+		return applyNewWorktree(ctx, worktree, update, protected)
 	}
 
 	if !protected || !checkoutHarnessActive() {

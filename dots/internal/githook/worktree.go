@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"golang.org/x/term"
 
@@ -25,7 +26,7 @@ var fixedTemporaryRoots = []string{"/tmp", "/private/tmp"}
 
 func applyNewWorktree(
 	ctx context.Context,
-	worktreePath string,
+	worktree newWorktree,
 	update refUpdate,
 	protected bool,
 ) error {
@@ -34,7 +35,7 @@ func applyNewWorktree(
 		return err
 	}
 
-	refusal, err := newWorktreeRefusal(ctx, worktreePath, protected)
+	refusal, err := newWorktreeRefusal(ctx, worktree.path, protected)
 	if err != nil {
 		return err
 	}
@@ -43,20 +44,59 @@ func applyNewWorktree(
 		return nil
 	}
 
-	if branch == "" {
-		return refusal
+	if branch != "" {
+		if _, err := gitOutput(ctx, "branch", "-D", "--", branch); err != nil {
+			detail := err.Error()
+			if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+				detail = strings.TrimSpace(string(exitErr.Stderr))
+			}
+
+			refusal.lines = append(refusal.lines, fmt.Sprintf(hintBranchNotDeleted, branch, detail))
+		}
 	}
 
-	if _, err := gitOutput(ctx, "branch", "-D", "--", branch); err != nil {
-		detail := err.Error()
-		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
-			detail = strings.TrimSpace(string(exitErr.Stderr))
-		}
-
-		refusal.lines = append(refusal.lines, fmt.Sprintf(hintBranchNotDeleted, branch, detail))
+	if err := removeCreatedFolders(ctx, worktree); err != nil {
+		refusal.lines = append(refusal.lines, fmt.Sprintf(hintFoldersNotDeleted, err))
 	}
 
 	return refusal
+}
+
+func removeCreatedFolders(ctx context.Context, worktree newWorktree) error {
+	recordCreated, err := creationTime(ctx, worktree.recordDir)
+	if err != nil {
+		return err
+	}
+
+	path := canonicalGitPath(worktree.path)
+	parentCreated, err := creationTime(ctx, filepath.Dir(path))
+	if err != nil || !parentCreated.After(recordCreated) {
+		return err
+	}
+
+	if err := os.Remove(filepath.Join(path, ".git")); err != nil {
+		slog.WarnContext(ctx, "removing the link of a refused worktree", "err", err)
+
+		return fmt.Errorf("remove the new worktree link: %w", err)
+	}
+
+	for dir := path; ; dir = filepath.Dir(dir) {
+		created, err := creationTime(ctx, dir)
+		if err != nil || !created.After(recordCreated) {
+			return err
+		}
+
+		err = os.Remove(dir)
+		if errors.Is(err, syscall.ENOTEMPTY) {
+			return nil
+		}
+
+		if err != nil {
+			slog.WarnContext(ctx, "removing a folder of a refused worktree", "err", err)
+
+			return fmt.Errorf("remove a new folder: %w", err)
+		}
+	}
 }
 
 func takeCreatedBranch(ctx context.Context, update refUpdate) (string, error) {

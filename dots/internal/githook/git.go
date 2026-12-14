@@ -288,25 +288,32 @@ func gitCommonDir(ctx context.Context) (string, error) {
 	return gitOutput(ctx, "rev-parse", "--path-format=absolute", "--git-common-dir")
 }
 
-func newWorktreePath(ctx context.Context, update refUpdate) (string, bool) {
+type newWorktree struct {
+	path      string
+	recordDir string
+}
+
+func findNewWorktree(ctx context.Context, update refUpdate) (newWorktree, bool) {
+	missing := newWorktree{path: "", recordDir: ""}
+
 	currentHead, err := gitOutput(ctx, "rev-parse", "--path-format=absolute", "--git-path", "HEAD")
 	if err != nil {
-		return "", false
+		return missing, false
 	}
 
 	if _, err := os.Stat(currentHead + ".lock"); !os.IsNotExist(err) {
-		return "", false
+		return missing, false
 	}
 
 	commonDir, err := gitCommonDir(ctx)
 	if err != nil {
-		return "", false
+		return missing, false
 	}
 
 	worktreesDir := filepath.Join(canonicalGitPath(commonDir), "worktrees")
 	entries, err := os.ReadDir(worktreesDir)
 	if err != nil {
-		return "", false
+		return missing, false
 	}
 
 	for _, entry := range entries {
@@ -340,8 +347,8 @@ func newWorktreePath(ctx context.Context, update refUpdate) (string, bool) {
 			dotGit = filepath.Join(dir, dotGit)
 		}
 
-		return filepath.Dir(dotGit), true
+		return newWorktree{path: filepath.Dir(dotGit), recordDir: dir}, true
 	}
 
-	return "", false
+	return missing, false
 }

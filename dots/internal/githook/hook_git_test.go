@@ -106,6 +106,44 @@ func TestWorktreeInsideItsOwnRepositoryIsRefused(t *testing.T) {
 	}
 }
 
+func TestRefusedWorktreeDeletesOnlyFoldersItCreated(t *testing.T) {
+	repo := newSeededRepo(t)
+	enableGlobalHooks(t, repo)
+
+	for _, scenario := range []struct {
+		name     string
+		existing string
+		removed  string
+	}{
+		{"none exist", "", "outer"},
+		{"outer exists", "outer", "outer/inner"},
+		{"both exist", "outer/inner", "outer/inner/nested"},
+	} {
+		t.Run(
+			scenario.name,
+			func(t *testing.T) {
+				folder := filepath.Join(repo, strings.ReplaceAll(scenario.name, " ", "-"))
+				if err := os.MkdirAll(filepath.Join(folder, scenario.existing), 0o700); err != nil {
+					t.Fatal(err)
+				}
+
+				nested := filepath.Join(folder, "outer", "inner", "nested")
+				assertGitRefusal(t, repo, msgNestedWorktree, "worktree", "add", "--detach", nested)
+
+				if _, err := os.Stat(filepath.Join(folder, scenario.existing)); err != nil {
+					t.Fatalf("existing folder: %v", err)
+				}
+
+				removed := filepath.Join(folder, scenario.removed)
+				_, err := os.Stat(removed)
+				if runtime.GOOS == "darwin" && !os.IsNotExist(err) {
+					t.Fatalf("stat %s = %v, want it removed", scenario.removed, err)
+				}
+			},
+		)
+	}
+}
+
 func TestWorktreeInsideAnotherRepositoryIsAllowed(t *testing.T) {
 	repo := newSeededRepo(t)
 	root := filepath.Dir(repo)
