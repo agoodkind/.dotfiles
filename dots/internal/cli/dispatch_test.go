@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -45,5 +46,62 @@ func TestDispatchFailureOnNextLogin(t *testing.T) {
 		} else if !strings.Contains(string(output), "bootstrap.log") {
 			t.Fatalf("expected bootstrap failure details: %s", output)
 		}
+	}
+}
+
+func TestLoginGroupsMatchingNotifications(t *testing.T) {
+	home := t.TempDir()
+	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cacheDirectory := filepath.Join(home, ".cache", "dotfiles")
+	if err := os.MkdirAll(cacheDirectory, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	logPath := filepath.Join(cacheDirectory, "sync.log")
+	if err := os.WriteFile(logPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	notifications := strings.Join(
+		[]string{
+			"2026-12-13 17:40:05|info|" + logPath + "|aaaaaaaaaaaa1111|Dry run | 100% done",
+			"2026-12-13 17:40:06|info|" + logPath + "|bbbbbbbbbbbb2222|Dry run | 100% done",
+			"2026-12-13 18:02:00|error|" + logPath + "||Sync failed",
+			"2026-12-13 19:11:18|info|" + logPath + "|cccccccccccc3333|Dry run | 100% done",
+		},
+		"\n",
+	) + "\n"
+	notificationPath := filepath.Join(cacheDirectory, "notifications")
+	if err := os.WriteFile(notificationPath, []byte(notifications), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("zsh", "-f", "testdata/dispatch.zsh", "display")
+	cmd.Env = append(os.Environ(), "HOME="+home, "DOTDOTFILES="+root)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("displaying notifications: %v\n%s", err, output)
+	}
+
+	colors := regexp.MustCompile(`\x1b\[[0-9;]*m`)
+	got := colors.ReplaceAllString(string(output), "")
+	want := strings.Join(
+		[]string{
+			"↻ Dry run | 100% done (3 runs)",
+			"  • 2026-12-13 17:40  #aaaaaaaaaaaa #bbbbbbbbbbbb",
+			"  • 2026-12-13 19:11  #cccccccccccc",
+			"  log: " + logPath,
+			"✗ Sync failed",
+			"  • 2026-12-13 18:02",
+			"  log: " + logPath,
+		},
+		"\n",
+	) + "\n"
+	if got != want {
+		t.Fatalf("notifications =\n%s\nwant\n%s", got, want)
 	}
 }

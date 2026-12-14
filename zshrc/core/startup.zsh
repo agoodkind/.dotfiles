@@ -47,7 +47,8 @@ function _dotfiles_show_dispatch_banner() {
     fi
 }
 
-# Display all queued notifications from background processes, one per line.
+# Display queued notifications from background processes. Notifications with the
+# same level, log file, and message share one entry that lists each run.
 # Go and Zsh both write timestamp|level|logfile|runid|message.
 # The message is the final field and may itself contain '|'.
 function _dotfiles_show_notifications() {
@@ -63,7 +64,10 @@ function _dotfiles_show_notifications() {
         return 0
     fi
 
-    local created_at level logfile runid msg rest line idtag display_msg
+    local created_at level logfile runid msg rest line
+    local group_key minute display_msg
+    local -a group_keys
+    local -A counts last_minutes run_lists
     while IFS= read -r line; do
         created_at="${line%%|*}"
         rest="${line#*|}"
@@ -73,21 +77,43 @@ function _dotfiles_show_notifications() {
         rest="${rest#*|}"
         runid="${rest%%|*}"
         msg="${rest#*|}"
-        msg="${msg//\%/%%}"
-        idtag=""
-        if [[ -n "$runid" ]]; then
-            idtag="%F{242}[#${runid[1,12]}]%f "
+
+        group_key="${level}|${logfile}|${msg}"
+        if [[ -z "${counts[$group_key]}" ]]; then
+            group_keys+=("$group_key")
         fi
-        display_msg="%F{242}${created_at}%f ${idtag}${msg}"
+        counts[$group_key]=$((${counts[$group_key]:-0} + 1))
+
+        # Runs from the same minute share one bullet.
+        minute="${created_at[1,16]}"
+        if [[ "$minute" != "${last_minutes[$group_key]}" ]]; then
+            last_minutes[$group_key]="$minute"
+            run_lists[$group_key]+=$'\n'"  • ${minute}${runid:+ }"
+        fi
+        if [[ -n "$runid" ]]; then
+            run_lists[$group_key]+=" #${runid[1,12]}"
+        fi
+    done <"$notify_staged"
+    rm -f "$notify_staged"
+
+    for group_key in "${group_keys[@]}"; do
+        level="${group_key%%|*}"
+        rest="${group_key#*|}"
+        logfile="${rest%%|*}"
+        msg="${rest#*|}"
+        display_msg="${msg//\%/%%}"
+        if ((${counts[$group_key]} > 1)); then
+            display_msg+=" (${counts[$group_key]} runs)"
+        fi
         case "$level" in
             success) print -P "%F{green}✓ ${display_msg}%f" ;;
             info) print -P "%F{blue}↻ ${display_msg}%f" ;;
             warn) print -P "%F{yellow}⚠  ${display_msg}%f" ;;
             error) print -P "%F{red}✗ ${display_msg}%f" ;;
         esac
+        print -P "%F{242}${${run_lists[$group_key]#$'\n'}//\%/%%}%f"
         if [[ -n "$logfile" && -f "$logfile" ]]; then
             print -P "  %F{242}log: ${logfile//\%/%%}%f"
         fi
-    done <"$notify_staged"
-    rm -f "$notify_staged"
+    done
 }
