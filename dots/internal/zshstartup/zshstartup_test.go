@@ -280,6 +280,127 @@ print -rn -- "$BUFFER"
 	}
 }
 
+func TestSitesFoldersAreAvailableBeforeFirstVisit(t *testing.T) {
+	repoRoot := repositoryRoot(t)
+	homeDirectory := t.TempDir()
+	sitesDirectory := filepath.Join(homeDirectory, "Sites")
+
+	for _, name := range []string{"alpha", "alpha-tools", "new project"} {
+		if err := os.MkdirAll(filepath.Join(sitesDirectory, name), 0o755); err != nil {
+			t.Fatalf("creating Sites folder %s: %v", name, err)
+		}
+	}
+
+	if err := os.WriteFile(filepath.Join(sitesDirectory, "notes.md"), nil, 0o644); err != nil {
+		t.Fatalf("creating Sites file: %v", err)
+	}
+
+	// The fake zoxide knows only alpha-tools and returns it for every jump.
+	binDirectory := t.TempDir()
+	fakeZoxide := `#!/usr/bin/env bash
+case "$1" in
+    query) printf '%s\n' "$HOME/Sites/alpha-tools" ;;
+    *) printf '%s\n' "$@" >&2 ;;
+esac
+`
+	if err := os.WriteFile(
+		filepath.Join(binDirectory, "zoxide"),
+		[]byte(fakeZoxide),
+		0o755,
+	); err != nil {
+		t.Fatalf("writing fake zoxide binary: %v", err)
+	}
+
+	scriptPath := filepath.Join(t.TempDir(), "sites-folders.zsh")
+	script := `
+source "$DOTDOTFILES/zshrc/core/zsh-shims.zsh"
+source "$DOTDOTFILES/zshrc/integrations/zoxide.zsh"
+chpwd_functions=()
+setopt noglob no_nomatch
+builtin cd /
+"$@"
+print -r -- "folder=$PWD"
+print -r -- "suggestion=$suggestion"
+`
+	if err := os.WriteFile(scriptPath, []byte(script), 0o755); err != nil {
+		t.Fatalf("writing Sites folders script: %v", err)
+	}
+
+	addedFolders := "add\n--score\n0\n--\n" +
+		filepath.Join(sitesDirectory, "alpha") + "\n" +
+		filepath.Join(sitesDirectory, "new project") + "\n"
+
+	cases := []struct {
+		name     string
+		function string
+		argument string
+		expected string
+	}{
+		{
+			name:     "partial name adds only missing folders",
+			function: "__zoxide_z",
+			argument: "alph",
+			expected: addedFolders + "folder=" + filepath.Join(
+				sitesDirectory,
+				"alpha-tools",
+			) + "\nsuggestion=\n",
+		},
+		{
+			name:     "exact name wins over zoxide ranking",
+			function: "__zoxide_z",
+			argument: "alpha",
+			expected: "folder=" + filepath.Join(sitesDirectory, "alpha") + "\nsuggestion=\n",
+		},
+		{
+			name:     "suggests a bare name",
+			function: "_zsh_autosuggest_strategy_sites",
+			argument: "cd alpha-",
+			expected: "folder=/\nsuggestion=cd alpha-tools\n",
+		},
+		{
+			name:     "suggests a quoted Sites path",
+			function: "_zsh_autosuggest_strategy_sites",
+			argument: "z ~/Sites/n",
+			expected: "folder=/\nsuggestion=z ~/Sites/new\\ project\n",
+		},
+		{
+			name:     "ignores other commands",
+			function: "_zsh_autosuggest_strategy_sites",
+			argument: "ls alpha",
+			expected: "folder=/\nsuggestion=\n",
+		},
+		{
+			name:     "ignores unknown folders",
+			function: "_zsh_autosuggest_strategy_sites",
+			argument: "cd missing",
+			expected: "folder=/\nsuggestion=\n",
+		},
+	}
+
+	for _, testCase := range cases {
+		t.Run(
+			testCase.name,
+			func(t *testing.T) {
+				cmd := exec.Command("zsh", "-f", scriptPath, testCase.function, testCase.argument)
+				cmd.Env = append(
+					os.Environ(),
+					"DOTDOTFILES="+repoRoot,
+					"HOME="+homeDirectory,
+					"PATH="+binDirectory+string(os.PathListSeparator)+os.Getenv("PATH"),
+				)
+				output, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("running Sites folders script: %v\n%s", err, output)
+				}
+
+				if string(output) != testCase.expected {
+					t.Fatalf("output = %q, expected %q", output, testCase.expected)
+				}
+			},
+		)
+	}
+}
+
 func TestZshenvDisablesLogBuiltin(t *testing.T) {
 	repoRoot := repositoryRoot(t)
 	homeDirectory := t.TempDir()
