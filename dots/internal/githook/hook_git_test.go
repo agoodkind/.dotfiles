@@ -112,6 +112,28 @@ func TestClaudeWorksDirectlyInAllowedRepository(t *testing.T) {
 	)
 }
 
+func TestDotfilesHookFolderRefusesWorktreeInsideRepository(t *testing.T) {
+	repo := newSeededRepo(t)
+	enableGlobalHooks(t, repo)
+	sharedHooks := gitOutputForTest(t, repo, "config", "--global", "core.hooksPath")
+	t.Setenv("DOTDOTFILES", filepath.Dir(sharedHooks))
+	mustGit(t, repo, "config", "--global", directWorkPathKey, repo)
+
+	dotfilesHooks := filepath.Join(sourceRootForTest(), ".githooks")
+	mustGit(t, repo, "config", "core.hooksPath", dotfilesHooks)
+	if err := os.Symlink(
+		filepath.Join(dotfilesHooks, "reference-transaction"),
+		filepath.Join(repo, ".git", "hooks", "reference-transaction"),
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	linked := filepath.Join(repo, ".claude", "worktrees", "feature")
+	assertGitRefusal(t, repo, msgDirectWorkWorktree, "worktree", "add", "-b", "feature", linked)
+	assertWorktreeRemoved(t, repo, linked)
+	assertGitOutput(t, repo, "main", "branch", "--format=%(refname:short)")
+}
+
 func TestClaudeCommitsToProtectedMainOnlyInAllowedRepository(t *testing.T) {
 	repo := newSeededRepo(t)
 	mustGit(t, repo, "remote", "add", "origin", "https://github.com/example/project.git")
