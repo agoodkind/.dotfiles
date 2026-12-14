@@ -1,82 +1,47 @@
-SHELL_DIRS  := bash/ zshrc/ git-global-hooks/ lib/motd/ dots/
-SHELL_FILES := install.sh sync.sh uninstall.sh
-AUTOFIX     := python3 linting/shell-autofix.py
-# -i 4: 4-space indent (mirrors .editorconfig). -ci: indent case arms.
-# -ln zsh is NOT set globally: .bash files use ${!foo} which shfmt rejects in zsh
-# dialect. shfmt auto-detects language from the file extension instead.
-SHFMT_FLAGS := -i 4 -ci
+################################################################################
+# Settings
+################################################################################
 
-.PHONY: lint lint-staged fix fix-dry fix-staged fmt fmt-check fmt-staged check
+.DEFAULT_GOAL := help
 
-# Run all checks (lint + format diff)
-check: lint fmt-check
+SHELL_LINT := linting/shell-lint.sh
 
-# ── ast-grep: if/then/fi style ──────────────────────────────────────────────
+.PHONY: help
 
-lint:
-	ast-grep scan $(SHELL_DIRS) $(SHELL_FILES)
+help: ## List repository commands.
+	@awk -f tools/help.awk $(firstword $(MAKEFILE_LIST))
 
-lint-staged:
-	@staged=$$(git diff --cached --name-only --diff-filter=ACMR); \
-	files=""; \
-	for f in $$staged; do \
-		case $$f in \
-			*.sh|*.bash|*.zsh) files="$$files $$f" ;; \
-		esac; \
-	done; \
-	if [ -z "$$files" ]; then \
-		echo "No staged shell files to lint."; \
-		exit 0; \
-	fi; \
-	echo "Linting:$$files"; \
-	ast-grep scan $$files
+################################################################################
+# Go build
+################################################################################
 
-fix:
-	$(AUTOFIX)
+.PHONY: build build-check check
 
-fix-dry:
-	$(AUTOFIX) --dry-run
+build: ## Build and check dots through dots/Makefile.
+	$(MAKE) -C dots build
 
-fix-staged:
-	@staged=$$(git diff --cached --name-only --diff-filter=ACMR); \
-	files=""; \
-	for f in $$staged; do \
-		case $$f in \
-			*.sh|*.bash|*.zsh) files="$$files $$f" ;; \
-		esac; \
-	done; \
-	if [ -z "$$files" ]; then \
-		echo "No staged shell files to fix."; \
-		exit 0; \
-	fi; \
-	$(AUTOFIX) $$files
+build-check: ## Blocked. Use dots/Makefile directly.
+check: ## Blocked. Use dots/Makefile directly.
+build-check check:
+	$(error make $@ is blocked at root. Use dots/Makefile (make -C dots build))
 
-# ── shfmt: formatting ────────────────────────────────────────────────────────
-# shfmt -f finds all shell files under the given paths; we pipe through
-# linting/shfmt-files.sh which strips files it can't parse (zsh-only syntax).
+################################################################################
+# Shell linting and formatting
+################################################################################
 
-fmt:
-	@shfmt -f $(SHELL_DIRS) $(SHELL_FILES) \
-		| linting/shfmt-filter.sh \
-		| xargs shfmt $(SHFMT_FLAGS) -w
+.PHONY: shell-lint shell-lint-staged
+.PHONY: shell-fix shell-fix-dry shell-fix-staged
+.PHONY: shell-fmt shell-fmt-check shell-fmt-staged
 
-fmt-check:
-	@shfmt -f $(SHELL_DIRS) $(SHELL_FILES) \
-		| linting/shfmt-filter.sh \
-		| xargs shfmt $(SHFMT_FLAGS) -d
+shell-lint: ## Scan shell files for style violations with ast-grep.
+shell-lint-staged: ## Scan staged shell files for style violations.
+shell-fix: ## Auto-fix shell style violations across the repository.
+shell-fix-dry: ## Preview shell style auto-fixes without editing files.
+shell-fix-staged: ## Auto-fix shell style violations in staged files.
+shell-fmt: ## Format shell files with shfmt.
+shell-fmt-check: ## Check shell formatting without editing files.
+shell-fmt-staged: ## Format staged shell files with shfmt.
 
-fmt-staged:
-	@staged=$$(git diff --cached --name-only --diff-filter=ACMR); \
-	files=""; \
-	for f in $$staged; do \
-		case $$f in \
-			*.sh|*.bash|*.zsh) files="$$files $$f" ;; \
-		esac; \
-	done; \
-	if [ -z "$$files" ]; then \
-		echo "No staged shell files to format."; \
-		exit 0; \
-	fi; \
-	printf '%s\n' $$files \
-		| linting/shfmt-filter.sh \
-		| xargs shfmt $(SHFMT_FLAGS) -w
+shell-lint shell-lint-staged shell-fix shell-fix-dry shell-fix-staged \
+shell-fmt shell-fmt-check shell-fmt-staged:
+	$(SHELL_LINT) $(@:shell-%=%)

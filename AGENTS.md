@@ -94,13 +94,13 @@ its log path and removes the entries it read.
 unless `DOTFILES_LOG` is set.
 - Startup performance logs are written to `~/.cache/zsh_startup/*.json` and
 inspected via `zsh_perf` / `dots perf`.
-- One list in the telemetry package names every log the binary appends to.
-Maintenance reads that list, so it cannot miss a log an entry point opens.
+- One list in the telemetry package lists every log the binary appends to.
+Maintenance reads that list and covers every log an entry point opens.
 
 ### Log and Cache Maintenance
 
 Two sync steps stop the log and startup cache directories growing without
-limit. Writing a log stays a plain append, so the logging path is unchanged.
+limit. Writing a log remains a plain append and leaves the logging path unchanged.
 
 "Rotating logs" renames an oversized log aside and starts a fresh one. It
 skips any log the running process still has open. A skipped log rotates on
@@ -126,8 +126,8 @@ output comes from the Go command directly rather than shell-side tee helpers.
 
 `dots sync` always runs the normal sync pipeline in dry-run mode from a linked
 git worktree. It exits successfully. Each pipeline step logs
-`dry-run: no changes applied`. The output names the main checkout that can
-apply changes.
+`dry-run: no changes applied`. The output prints the path of the main checkout
+that can apply changes.
 
 The background updater uses the same path. It skips repository updates. It
 skips weekly maintenance. It runs the sync dry run. It queues an informational
@@ -174,6 +174,7 @@ background work.
 | `./sync.sh` | Apply configuration and install missing dependencies. |
 | `./sync.sh --quick --skip-git` | Apply configuration and refresh caches without pulling repository changes or upgrading packages. |
 | `./sync.sh --extensive` | Run standard sync, upgrade packages and plugins, and clean up managed state. |
+| `make -C dots build` | Run the `dots` build and quality checks (also invoked by root `make build`). |
 | `zsh_perf`                      | Inspect the latest startup performance log                                          |
 | `dots perf history`      | Show startup performance history                                                    |
 
@@ -204,8 +205,8 @@ ssh -t <host> 'env -u TERM_PROGRAM -u VSCODE_INJECTION -u VSCODE_SHELL_INTEGRATI
 - `-l`: login mode (also sources `.zprofile` and `.zshenv`).
 - `env -u ...`: strips Cursor/VSCode injected variables that alter MOTD and terminal
 detection (e.g. `TERM_PROGRAM=vscode` suppresses MOTD on some paths).
-- Running just `zsh -c` without `-i` skips `.zshrc` entirely; running without `-t` means
-no TTY, which can suppress prompts and alter plugin behavior.
+- Running just `zsh -c` without `-i` skips `.zshrc` entirely. Omitting `-t` does
+not allocate a TTY, which can suppress prompts and alter plugin behavior.
 
 ## Smoke Testing Shell Changes
 
@@ -258,3 +259,7 @@ does not fully replicate a login session.
    determine correctness. Use explicit connectors between related clauses.
    Rewrite short fragments and unfinished thoughts as complete sentences.
    Agent-gate blocks typographic dash characters in prose.
+9. Verify that changes pass `make build` in `dots` by running
+   `make -C dots build` or `make build` from the repository root. Run other
+   Go quality targets directly through [dots/Makefile](dots/Makefile), because
+   the root [Makefile](Makefile) blocks `make check` and `make build-check`.

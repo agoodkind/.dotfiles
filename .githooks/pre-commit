@@ -98,8 +98,8 @@ if [[ ${#_staged_shell[@]} -gt 0 ]]; then
     if command -v ast-grep >/dev/null; then
         if ! ast-grep scan "${_staged_shell[@]}"; then
             echo ""
-            echo "error: shell lint violations found — fix them before committing."
-            echo "hint:  run 'make fix' to auto-fix, then re-stage and commit."
+            echo "error: shell lint violations found. Fix them before committing."
+            echo "hint:  run 'make shell-fix' to auto-fix, then re-stage and commit."
             blocked=true
         fi
     fi
@@ -115,8 +115,8 @@ if [[ ${#_staged_shell[@]} -gt 0 ]]; then
         if [[ -n "$_fmt_files" ]]; then
             if ! printf '%s\n' "$_fmt_files" | xargs shfmt -i 4 -ci -d; then
                 echo ""
-                echo "error: shell formatting issues found — fix them before committing."
-                echo "hint:  run 'make fmt' to auto-format, then re-stage and commit."
+                echo "error: shell formatting issues found. Fix them before committing."
+                echo "hint:  run 'make shell-fmt' to format, then re-stage and commit."
                 blocked=true
             fi
         fi

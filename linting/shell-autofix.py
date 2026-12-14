@@ -2,10 +2,10 @@
 """Auto-fix shell shorthand [[ ]]/if violations found by ast-grep.
 
 Rewrites:
-  [[ cond ]] && action   →  if [[ cond ]]; then\n    action\nfi
-  [[ cond ]] || action   →  if [[ ! (cond) ]]; then\n    action\nfi
-  (( expr )) && action   →  if (( expr )); then\n    action\nfi
-  (( expr )) || action   →  if ! (( expr )); then\n    action\nfi
+  [[ cond ]] && action   ->  if [[ cond ]]; then\n    action\nfi
+  [[ cond ]] || action   ->  if [[ ! (cond) ]]; then\n    action\nfi
+  (( expr )) && action   ->  if (( expr )); then\n    action\nfi
+  (( expr )) || action   ->  if ! (( expr )); then\n    action\nfi
 
 Usage:
   linting/shell-autofix.py                # fix all first-party shell files
@@ -24,6 +24,7 @@ DEFAULT_PATHS = [
     "git-global-hooks/",
     "lib/motd/",
     "dots/",
+    "linting/",
     "install.sh",
     "sync.sh",
     "uninstall.sh",
@@ -49,10 +50,10 @@ def parse_shorthand(text):
     """Parse a shorthand test expression into components.
 
     Returns (kind, content, op, action) or None.
-      kind    — 'bracket' for [[ ]] or 'arith' for (( ))
-      content — text inside the brackets
-      op      — '&&' or '||'
-      action  — the command after the operator
+      kind:    'bracket' for [[ ]] or 'arith' for (( ))
+      content: text inside the brackets
+      op:      '&&' or '||'
+      action:  the command after the operator
     """
     s = text.strip()
 
@@ -123,7 +124,7 @@ def fix_file(filepath, violations, dry_run):
 
         parsed = parse_shorthand(v["text"])
         if not parsed:
-            print(f"  warning: could not parse — skipping: {v['text']!r}", file=sys.stderr)
+            print(f"  warning: could not parse; skipping: {v['text']!r}", file=sys.stderr)
             continue
 
         kind, content, op, action = parsed
@@ -145,8 +146,7 @@ def fix_file(filepath, violations, dry_run):
                 print(f"  AFTER:  {ln}")
             continue
 
-        # Replace the matched span (single or multi-line)
-        # The replacement is a multi-line string; store as one element — join handles it.
+        # Store the multi-line replacement as one element because join handles it.
         new_text = indent + replacement.lstrip() + "\n"
         lines[start_line:end_line + 1] = [new_text]
         changed = True
@@ -168,9 +168,9 @@ def main():
 
     count = len(violations)
     if dry_run:
-        print(f"Found {count} violation(s) (dry run — no files written):")
+        print(f"Found {count} violation(s) in dry run (files unchanged):")
     else:
-        print(f"Found {count} violation(s). Fixing...")
+        print(f"Found {count} violation(s); applying fixes.")
 
     by_file = {}
     for v in violations:
@@ -182,7 +182,7 @@ def main():
         fix_file(filepath, file_violations, dry_run)
 
     if not dry_run:
-        print("Done. Run 'make lint' to verify.")
+        print("Done. Run 'make shell-lint' to verify.")
 
     return 0
 
