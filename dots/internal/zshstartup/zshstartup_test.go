@@ -284,11 +284,13 @@ func TestSitesFoldersAreAvailableBeforeFirstVisit(t *testing.T) {
 	repoRoot := repositoryRoot(t)
 	homeDirectory := t.TempDir()
 	sitesDirectory := filepath.Join(homeDirectory, "Sites")
+
 	for _, name := range []string{"alpha", "alpha-tools", "new project"} {
 		if err := os.MkdirAll(filepath.Join(sitesDirectory, name), 0o755); err != nil {
 			t.Fatalf("creating Sites folder %s: %v", name, err)
 		}
 	}
+
 	if err := os.WriteFile(filepath.Join(sitesDirectory, "notes.md"), nil, 0o644); err != nil {
 		t.Fatalf("creating Sites file: %v", err)
 	}
@@ -301,7 +303,11 @@ case "$1" in
     *) printf '%s\n' "$@" >&2 ;;
 esac
 `
-	if err := os.WriteFile(filepath.Join(binDirectory, "zoxide"), []byte(fakeZoxide), 0o755); err != nil {
+	if err := os.WriteFile(
+		filepath.Join(binDirectory, "zoxide"),
+		[]byte(fakeZoxide),
+		0o755,
+	); err != nil {
 		t.Fatalf("writing fake zoxide binary: %v", err)
 	}
 
@@ -334,7 +340,10 @@ print -r -- "suggestion=$suggestion"
 			name:     "partial name adds only missing folders",
 			function: "__zoxide_z",
 			argument: "alph",
-			expected: addedFolders + "folder=" + filepath.Join(sitesDirectory, "alpha-tools") + "\nsuggestion=\n",
+			expected: addedFolders + "folder=" + filepath.Join(
+				sitesDirectory,
+				"alpha-tools",
+			) + "\nsuggestion=\n",
 		},
 		{
 			name:     "exact name wins over zoxide ranking",
