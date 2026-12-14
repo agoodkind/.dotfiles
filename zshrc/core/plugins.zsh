@@ -111,6 +111,8 @@ function _load_tier1() {
         vi-end-of-line
         vi-add-eol
     )
+    # zoxide.zsh defines the sites strategy.
+    typeset -ga ZSH_AUTOSUGGEST_STRATEGY=(history sites)
     zinit light zsh-users/zsh-autosuggestions
     _zsh_autosuggest_start
     _ready_mark 2 autosuggestions

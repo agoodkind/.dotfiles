@@ -65,6 +65,61 @@ function __zoxide_doctor() {
 
 # =============================================================================
 #
+# Folders in ~/Sites.
+#
+
+# Adds unvisited ~/Sites folders to the database with the lowest rank.
+function __zoxide_add_sites() {
+    # Interactive shells can have noglob set.
+    \builtin setopt local_options glob bare_glob_qual
+
+    local -a site_folders=("$HOME/Sites"/*(N-/))
+    if ((${#site_folders} == 0)); then
+        return 0
+    fi
+
+    \builtin local known_output
+    if ! known_output="$(\command zoxide query --list --all)"; then
+        return 1
+    fi
+
+    # zoxide add changes the last visit time of folders it already knows.
+    local -a known_folders=("${(@f)known_output}")
+    local -a missing_folders=("${(@)site_folders:|known_folders}")
+    if ((${#missing_folders} > 0)); then
+        \command zoxide add --score 0 -- "${missing_folders[@]}"
+    fi
+}
+
+# Queries the database after adding new ~/Sites folders.
+function __zoxide_query() {
+    __zoxide_add_sites
+    \command zoxide query "$@"
+}
+
+# Suggests a ~/Sites folder for a partly typed cd or z command.
+function _zsh_autosuggest_strategy_sites() {
+    \builtin emulate -L zsh
+    \builtin typeset -g suggestion=''
+
+    if [[ "$1" != (cd|z)" "* ]]; then
+        return 0
+    fi
+
+    local command_name="${1%% *}" folder candidate
+    for folder in "$HOME/Sites"/*(N-/:t); do
+        _zq "$folder"
+        for candidate in "$command_name $_ZSH_Q" "$command_name ~/Sites/$_ZSH_Q"; do
+            if [[ "$candidate" == "$1"* ]]; then
+                suggestion=$candidate
+                return 0
+            fi
+        done
+    done
+}
+
+# =============================================================================
+#
 # When using zoxide with --no-cmd, alias these internal functions as desired.
 #
 
@@ -77,10 +132,13 @@ function __zoxide_z() {
         __zoxide_cd "$1"
     elif [[ "$#" -eq 2 ]] && [[ "$1" = "--" ]]; then
         __zoxide_cd "$2"
+    elif [[ "$#" -eq 1 && -n "$1" && -d "$HOME/Sites/$1" ]]; then
+        # zoxide can rank a partial match above an exact folder name.
+        __zoxide_cd "$HOME/Sites/$1"
     else
         \builtin local result
         # shellcheck disable=SC2312
-        if result="$(\command zoxide query --exclude "$(__zoxide_pwd)" -- "$@")"; then
+        if result="$(__zoxide_query --exclude "$(__zoxide_pwd)" -- "$@")"; then
             __zoxide_cd "${result}"
         fi
     fi
@@ -90,7 +148,7 @@ function __zoxide_z() {
 function __zoxide_zi() {
     __zoxide_doctor
     \builtin local result
-    if result="$(\command zoxide query --interactive -- "$@")"; then
+    if result="$(__zoxide_query --interactive -- "$@")"; then
         __zoxide_cd "${result}"
     fi
 }
@@ -134,7 +192,7 @@ if [[ -o zle ]]; then
         elif [[ "${words[-1]}" == '' ]]; then
             # Show completions for Space-Tab.
             # shellcheck disable=SC2086
-            if ! __zoxide_result="$(\command zoxide query --exclude "$(__zoxide_pwd || \builtin true)" --interactive -- ${words[2,-1]})"; then
+            if ! __zoxide_result="$(__zoxide_query --exclude "$(__zoxide_pwd || \builtin true)" --interactive -- ${words[2,-1]})"; then
                 __zoxide_result=''
             fi
 
