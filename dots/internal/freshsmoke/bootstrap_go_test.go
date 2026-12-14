@@ -158,6 +158,78 @@ func TestRequiredGoVersionReadsGoAndToolchainDirectives(t *testing.T) {
 	}
 }
 
+func TestFailedBuildUsesSavedProgramOnlyForGitHooks(t *testing.T) {
+	testdata, err := filepath.Abs("testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const warning = "The Git hook is using the last working build."
+
+	for _, testCase := range []struct {
+		name        string
+		command     string
+		savedStatus string
+		wantStatus  int
+		wantSaved   bool
+	}{
+		{"hook succeeds", "git-hook", "0", 0, true},
+		{"hook refuses", "git-hook", "3", 3, true},
+		{"sync fails", "sync", "0", 1, false},
+	} {
+		t.Run(
+			testCase.name,
+			func(t *testing.T) {
+				binaryDir := t.TempDir()
+				if err := os.Symlink(
+					filepath.Join(testdata, "saved-dots.sh"),
+					filepath.Join(binaryDir, "dots"),
+				); err != nil {
+					t.Fatal(err)
+				}
+
+				command := bootstrapCommand(
+					t,
+					[]string{
+						"DOTDOTFILES=" + newFakeDotfilesRoot(
+							t,
+							"module example.com/test\n\ngo 1.27.5\n",
+						),
+						"GO_BINARY=" + filepath.Join(testdata, "failing-go.sh"),
+						"DOTS_BINARY_DIR=" + binaryDir,
+						"DOTS_BINARY=" + filepath.Join(binaryDir, "dots"),
+						"DOTS_BUILD_HASH_FILE=" + filepath.Join(binaryDir, "hash"),
+						"DOTS_BUILD_LOCK_FILE=" + filepath.Join(binaryDir, "lock"),
+						"DOTS_SYNC_REVISION=",
+						"SAVED_DOTS_STATUS=" + testCase.savedStatus,
+					},
+					"run_dots_go_command",
+					testCase.command,
+					"reference-transaction",
+					"prepared",
+				)
+				output, _ := command.CombinedOutput()
+				if status := command.ProcessState.ExitCode(); status != testCase.wantStatus {
+					t.Fatalf("exit status = %d, want %d:\n%s", status, testCase.wantStatus, output)
+				}
+
+				savedCall := "saved dots: " + testCase.command + " reference-transaction prepared"
+				for _, text := range []string{warning, savedCall} {
+					if strings.Contains(string(output), text) != testCase.wantSaved {
+						t.Fatalf(
+							"output has %q = %t, want %t:\n%s",
+							text,
+							!testCase.wantSaved,
+							testCase.wantSaved,
+							output,
+						)
+					}
+				}
+			},
+		)
+	}
+}
+
 func buildLargePrettyGoDevJSON(firstVersion string, secondVersion string, repeatFiles int) string {
 	var builder strings.Builder
 	builder.WriteString("[\n {\n  \"version\": \"")
@@ -207,6 +279,22 @@ func newFakeDotfilesRoot(t *testing.T, goModContent string) string {
 func runBootstrapFunc(t *testing.T, extraEnv []string, funcName string, args ...string) string {
 	t.Helper()
 
+	output, err := bootstrapCommand(t, extraEnv, funcName, args...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("running %s: %v\n%s", funcName, err, output)
+	}
+
+	return strings.TrimSpace(string(output))
+}
+
+func bootstrapCommand(
+	t *testing.T,
+	extraEnv []string,
+	funcName string,
+	args ...string,
+) *exec.Cmd {
+	t.Helper()
+
 	workingDir, err := os.Getwd()
 	if err != nil {
 		t.Fatalf("getting working directory: %v", err)
@@ -221,10 +309,6 @@ func runBootstrapFunc(t *testing.T, extraEnv []string, funcName string, args ...
 
 	command := exec.Command("bash", commandArgs...)
 	command.Env = append(os.Environ(), extraEnv...)
-	output, err := command.CombinedOutput()
-	if err != nil {
-		t.Fatalf("running %s: %v\n%s", funcName, err, output)
-	}
 
-	return strings.TrimSpace(string(output))
+	return command
 }

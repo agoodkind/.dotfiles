@@ -616,6 +616,12 @@ run_dots_go_command() {
         build_status=$?
     fi
 
+    if [[ "$command" == git-hook && -x "$DOTS_BINARY" ]]; then
+        echo "warning: dots could not build the current source. The Git hook is using the last working build." >&2
+        "$DOTS_BINARY" "$command" "$@"
+        return $?
+    fi
+
     # The sync child needs the lock on fd 3. Go run closes that descriptor.
     if [ -n "${DOTS_SYNC_REVISION:-}" ]; then
         echo "dots: could not build the updated sync command. Fix the build and retry sync." >&2
