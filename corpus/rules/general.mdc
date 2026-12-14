@@ -21,8 +21,8 @@ Missing proof is a real caveat when the requested claim requires that proof. For
 
 After a live query returns two deployments with the same name and no distinguishing identifier, ask the user to provide an identifier or cancel deletion. Do not guess based on result order, importance, environment, or age.
 
-## Temporary work folders
+## Temporary files
 
-When `/Volumes/Scratch` exists, create temporary clones, worktrees, and build folders under `/Volumes/Scratch/agents`, for example with `mktemp -d /Volumes/Scratch/agents/<task>.XXXXXXXX`. Do not create them in `/tmp` or `/private/tmp`, because local Time Machine snapshots keep deleted files from those folders on disk for about a day.
+When `/Volumes/Scratch/tmp` exists, use it instead of `/tmp` or `/private/tmp`. For example, run `mktemp -d /Volumes/Scratch/tmp/<task>.XXXXXXXX`.
 
-Time Machine does not back up `/Volumes/Scratch`. Commit or copy any file that the user needs to keep before the task ends, and then delete the folder.
+Treat it like the system `/tmp` folder. A nightly job deletes files that have not been used or changed for 3 days, and Time Machine does not back them up. Store anything that must last longer somewhere else.
