@@ -26,10 +26,32 @@ function _dotfiles_load_secrets() {
     done
 }
 
-# Export the gh keyring login as GH_TOKEN so the value stays current across
-# `gh auth login` and `gh auth refresh`. A ~/.secrets/gh_token file still wins.
-# The inherited variables are cleared for the lookup because gh echoes a set
-# GH_TOKEN back, which would keep a stale parent value alive.
+# Mirror GH_TOKEN onto GITHUB_TOKEN for tools that accept either name.
+function _dotfiles_mirror_gh_token() {
+    if [[ -n ${GH_TOKEN:-} ]]; then
+        export GITHUB_TOKEN="$GH_TOKEN"
+    fi
+}
+
+# Waits for the lookup that _dotfiles_load_gh_token started and exports its token.
+function _dotfiles_receive_gh_token() {
+    preexec_functions=(${preexec_functions:#_dotfiles_receive_gh_token})
+
+    local token
+    IFS= read -r -u "$_DOTFILES_GH_TOKEN_FD" token
+    exec {_DOTFILES_GH_TOKEN_FD}<&-
+    unset _DOTFILES_GH_TOKEN_FD
+
+    if [[ -z $token ]]; then
+        print -u2 "secrets.zsh: gh auth token failed; GH_TOKEN and GITHUB_TOKEN are unset (run gh auth status)"
+        return 0
+    fi
+    export GH_TOKEN="$token"
+    _dotfiles_mirror_gh_token
+}
+
+# Each shell reads the gh keyring login again because `gh auth login` and
+# `gh auth refresh` can change it. A ~/.secrets/gh_token file takes priority.
 function _dotfiles_load_gh_token() {
     if [[ -f "$HOME/.secrets/gh_token" ]]; then
         return 0
@@ -38,20 +60,19 @@ function _dotfiles_load_gh_token() {
         return 0
     fi
 
-    local token
-    if ! token="$(env -u GH_TOKEN -u GITHUB_TOKEN gh auth token --hostname github.com 2>/dev/null)" || [[ -z $token ]]; then
-        print -u2 "secrets.zsh: gh auth token failed; GH_TOKEN and GITHUB_TOKEN are unset (run gh auth status)"
-        unset GH_TOKEN GITHUB_TOKEN
+    # gh prints an inherited GH_TOKEN instead of the keyring login.
+    unset GH_TOKEN GITHUB_TOKEN
+    exec {_DOTFILES_GH_TOKEN_FD}< <(gh auth token --hostname github.com 2>/dev/null)
+
+    # Agent shells and `zsh -c` can run commands without preexec hooks.
+    if ((! DOTFILES_INTERACTIVE || ${+ZSH_EXECUTION_STRING})); then
+        _dotfiles_receive_gh_token
         return 0
     fi
-    export GH_TOKEN="$token"
-}
 
-# Mirror GH_TOKEN onto GITHUB_TOKEN for tools that accept either name.
-function _dotfiles_mirror_gh_token() {
-    if [[ -n ${GH_TOKEN:-} ]]; then
-        export GITHUB_TOKEN="$GH_TOKEN"
-    fi
+    # The lookup takes about 40 ms and finishes while the prompt loads.
+    typeset -gaU preexec_functions
+    preexec_functions+=(_dotfiles_receive_gh_token)
 }
 
 _dotfiles_load_secrets
