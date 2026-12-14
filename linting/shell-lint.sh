@@ -61,17 +61,16 @@ collect_staged_shell_files() {
     done <<<"${staged_output}"
 }
 
-filter_shfmt_paths() {
-    local input_lines
+collect_filtered_shfmt_targets() {
+    local input_lines="$1"
     local filtered_output
     local file
 
     SHFMT_TARGETS=()
-    if [[ $# -eq 0 ]]; then
+    if [[ -z "${input_lines}" ]]; then
         return 0
     fi
 
-    input_lines="$(printf '%s\n' "$@")"
     filtered_output="$("${SHFMT_FILTER}" <<<"${input_lines}")"
     if [[ -z "${filtered_output}" ]]; then
         return 0
@@ -84,27 +83,23 @@ filter_shfmt_paths() {
     done <<<"${filtered_output}"
 }
 
-collect_all_shfmt_targets() {
-    local raw_output
-    local filtered_output
-    local file
+filter_shfmt_paths() {
+    local input_lines
 
     SHFMT_TARGETS=()
+    if [[ $# -eq 0 ]]; then
+        return 0
+    fi
+
+    input_lines="$(printf '%s\n' "$@")"
+    collect_filtered_shfmt_targets "${input_lines}"
+}
+
+collect_all_shfmt_targets() {
+    local raw_output
+
     raw_output="$(shfmt -f "${SHELL_DIRS[@]}" "${SHELL_FILES[@]}")"
-    if [[ -z "${raw_output}" ]]; then
-        return 0
-    fi
-
-    filtered_output="$("${SHFMT_FILTER}" <<<"${raw_output}")"
-    if [[ -z "${filtered_output}" ]]; then
-        return 0
-    fi
-
-    while IFS= read -r file; do
-        if [[ -n "${file}" ]]; then
-            SHFMT_TARGETS+=("${file}")
-        fi
-    done <<<"${filtered_output}"
+    collect_filtered_shfmt_targets "${raw_output}"
 }
 
 run_lint() {
