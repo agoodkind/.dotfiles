@@ -85,6 +85,48 @@ func TestRunForcesLinkedWorktreeDryRun(t *testing.T) {
 	}
 }
 
+// TestRunReportsWorktreeFromGitHook covers a commit in a linked worktree. The
+// post-commit hook syncs the main checkout while Git sets GIT_DIR to the
+// worktree's Git directory. The notice must show the worktree's path.
+func TestRunReportsWorktreeFromGitHook(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not available")
+	}
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("DOTFILES_LOG", filepath.Join(home, "sync.log"))
+
+	canonicalRoot := newSyncTestRepo(t)
+	worktreeRoot := filepath.Join(t.TempDir(), "linked")
+	runSyncTestGit(t, canonicalRoot, "worktree", "add", "-b", "feature", worktreeRoot)
+	t.Setenv("DOTDOTFILES", canonicalRoot)
+	t.Setenv("GIT_DIR", filepath.Join(canonicalRoot, ".git", "worktrees", "linked"))
+
+	if err := Run(t.Context(), syncOptionsForTest()); err != nil {
+		t.Fatalf("Run from a worktree hook returned error: %v", err)
+	}
+
+	if _, err := os.Stat(filepath.Join(home, ".worktree-probe")); !os.IsNotExist(err) {
+		t.Fatalf("worktree probe was applied during dry run: %v", err)
+	}
+
+	notifications, err := os.ReadFile(filepath.Join(home, ".cache", "dotfiles", "notifications"))
+	if err != nil {
+		t.Fatalf("reading notifications: %v", err)
+	}
+
+	resolvedWorktree, err := filepath.EvalSymlinks(worktreeRoot)
+	if err != nil {
+		t.Fatalf("resolving worktree: %v", err)
+	}
+
+	want := "ran as a dry run from linked worktree " + resolvedWorktree + ". "
+	if !strings.Contains(string(notifications), want) {
+		t.Fatalf("notifications = %q, want %q", notifications, want)
+	}
+}
+
 func syncOptionsForTest() Options {
 	return Options{
 		Mode:           Quick,

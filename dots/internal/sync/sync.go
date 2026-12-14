@@ -146,7 +146,7 @@ func run(ctx context.Context, options Options, selectWork schedule) error {
 	case worktree:
 		notify(
 			"info",
-			"Dotfiles sync ran as a dry run from linked worktree "+layout.Root+
+			"Dotfiles sync ran as a dry run from linked worktree "+layout.WorktreePath()+
 				". Run sync from "+layout.MainWorktree()+" to apply changes.",
 		)
 		logger.SuccessContext(ctx, "Dotfiles worktree dry run completed")

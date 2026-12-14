@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -38,6 +39,29 @@ func (i Info) MainWorktree() string {
 	}
 
 	return filepath.Dir(i.CommonDir)
+}
+
+// WorktreePath returns the working tree that GitDir belongs to. A Git hook sets
+// GIT_DIR, which makes GitDir belong to a different working tree than Root. It
+// returns GitDir when git's record of the path cannot be read.
+func (i Info) WorktreePath() string {
+	if !i.IsWorktree {
+		return i.Root
+	}
+
+	contents, err := os.ReadFile(filepath.Join(i.GitDir, "gitdir"))
+	if err != nil {
+		slog.Warn("gitdir: reading the linked worktree path", "gitDir", i.GitDir, "err", err)
+
+		return i.GitDir
+	}
+
+	dotGit := strings.TrimSpace(string(contents))
+	if !filepath.IsAbs(dotGit) {
+		dotGit = filepath.Join(i.GitDir, dotGit)
+	}
+
+	return filepath.Dir(dotGit)
 }
 
 // ModulesDir returns the directory holding submodule git directories. Git
