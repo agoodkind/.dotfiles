@@ -38,9 +38,8 @@ func ReferenceTransaction(ctx context.Context, state string, stdin io.Reader) er
 
 	for _, update := range updates {
 		if state == preparingState && isStashRef(update.refName) {
-			layout := inspectRepo(ctx)
-			if layout.primary && primaryMutationsBlocked(ctx) {
-				return refuse(msgPrimaryStash, hintPrimaryStash)
+			if err := applyStashUpdate(ctx); err != nil {
+				return err
 			}
 		}
 
@@ -54,12 +53,36 @@ func ReferenceTransaction(ctx context.Context, state string, stdin io.Reader) er
 	return nil
 }
 
-func applyHeadUpdate(ctx context.Context, update refUpdate) error {
-	if worktreePath, created := newWorktreePath(ctx); created {
-		return applyNewWorktree(ctx, worktreePath, update)
+func applyStashUpdate(ctx context.Context) error {
+	direct, err := directWorkRepository(ctx)
+	if err != nil || direct {
+		return err
 	}
 
-	if !checkoutHarnessActive() {
+	layout := inspectRepo(ctx)
+	if layout.primary && primaryMutationsBlocked(ctx) {
+		return refuse(msgPrimaryStash, hintPrimaryStash)
+	}
+
+	return nil
+}
+
+func applyHeadUpdate(ctx context.Context, update refUpdate) error {
+	direct, err := directWorkRepository(ctx)
+	if err != nil {
+		return err
+	}
+
+	if worktreePath, created := newWorktreePath(ctx, update); created {
+		refusal := newWorktreeRefusal
+		if direct {
+			refusal = directWorkWorktreeRefusal
+		}
+
+		return settleNewWorktree(ctx, update, refusal(worktreePath))
+	}
+
+	if direct || !checkoutHarnessActive() {
 		return nil
 	}
 

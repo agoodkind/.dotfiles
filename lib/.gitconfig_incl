@@ -21,6 +21,7 @@
 
 [goodkind]
 	protectedBranchEnforcePath = /Users/agoodkind/Sites
+	directWorkPath = ~/.dotfiles
 
 # Merge and Rebase
 [merge]

@@ -14,15 +14,13 @@ const (
 )
 
 const (
-	msgClaudeWorktree       = "error: cannot create a worktree inside a .claude folder of a repository."
-	hintTemporaryWorktree   = "  Git did not create the worktree. Create it under the OS temp directory with `%s`."
-	hintRequestedWorktree   = "  If the user explicitly requested this worktree at this specific location, run `%s`."
-	hintAskUserForWorktree  = "  If unsure, stop and ask the user."
-	worktreeAddCommandStart = "git worktree add "
+	msgDirectWorkWorktree          = "error: cannot create a worktree inside a repository."
+	hintDirectWorkWorktree         = "  Work directly in the repository, or create the worktree outside it."
+	msgClaudeWorktree              = "error: cannot create a worktree inside a .claude folder of a repository."
+	msgWorktreeOutsideTemporaryDir = "error: agent harness cannot create a worktree outside the OS temp directory."
+	hintTemporaryWorktree          = "  Git did not create the worktree. Create it at `%s`."
+	hintBranchNotDeleted           = "  Git could not delete the new branch %s: %s"
 )
-
-const msgWorktreeOutsideTemporaryDir = "Are you sure you want to create this worktree outside of a temporary dir? " +
-	"Worktrees tend to pile up and never get cleaned up due to agent forgetfulness."
 
 // RefusalError is a policy block. Git should print the message and exit 1.
 type RefusalError struct {

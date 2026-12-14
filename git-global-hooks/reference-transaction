@@ -10,6 +10,7 @@ cleanup() {
 trap cleanup EXIT
 cat >"$stdin_file"
 export CHAIN_HOOK_STDIN_FILE="$stdin_file"
+export DOTS_GIT_HOOK_CALLER_PID="$PPID"
 
 state="${1:-}"
 if [[ "$state" == "preparing" || "$state" == "prepared" ]]; then

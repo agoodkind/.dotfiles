@@ -275,7 +275,11 @@ func superprojectGitlink(ctx context.Context, superproject string, path string) 
 	return fields[1], true
 }
 
-func newWorktreePath(ctx context.Context) (string, bool) {
+func gitCommonDir(ctx context.Context) (string, error) {
+	return gitOutput(ctx, "rev-parse", "--path-format=absolute", "--git-common-dir")
+}
+
+func newWorktreePath(ctx context.Context, update refUpdate) (string, bool) {
 	currentHead, err := gitOutput(ctx, "rev-parse", "--path-format=absolute", "--git-path", "HEAD")
 	if err != nil {
 		return "", false
@@ -285,7 +289,7 @@ func newWorktreePath(ctx context.Context) (string, bool) {
 		return "", false
 	}
 
-	commonDir, err := gitOutput(ctx, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	commonDir, err := gitCommonDir(ctx)
 	if err != nil {
 		return "", false
 	}
@@ -312,7 +316,13 @@ func newWorktreePath(ctx context.Context) (string, bool) {
 			continue
 		}
 
-		if _, err := os.Stat(filepath.Join(dir, "HEAD.lock")); err != nil {
+		proposedHead, err := os.ReadFile(filepath.Join(dir, "HEAD.lock"))
+		if err != nil {
+			continue
+		}
+
+		proposedValue := strings.TrimSpace(string(proposedHead))
+		if strings.Replace(proposedValue, refPrefix+" ", refPrefix, 1) != update.newValue {
 			continue
 		}
 

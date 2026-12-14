@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -77,6 +78,88 @@ func TestWorktreeInsideRepositoryClaudeFolderIsRefused(t *testing.T) {
 	linked := filepath.Join(repo, "tools", ".claude", "worktrees", "feature")
 
 	assertGitRefusal(t, repo, msgClaudeWorktree, "worktree", "add", "-b", "feature", linked)
+	assertWorktreeRemoved(t, repo, linked)
+}
+
+func TestClaudeWorksDirectlyInAllowedRepository(t *testing.T) {
+	repo := newSeededRepo(t)
+	restrictTemporaryDir(t, filepath.Dir(repo))
+	enableGlobalHooks(t, repo)
+	t.Setenv("CLAUDECODE", "1")
+	mustGit(t, repo, "config", "--global", directWorkPathKey, repo)
+
+	mustGit(t, repo, "switch", "-c", "direct-feature")
+	mustGit(t, repo, "switch", "main")
+
+	for _, folder := range []string{".claude", "other"} {
+		linked := filepath.Join(repo, folder, "worktrees", "feature")
+		assertGitRefusal(t, repo, msgDirectWorkWorktree, "worktree", "add", "-b", "blocked", linked)
+		assertWorktreeRemoved(t, repo, linked)
+		assertGitOutput(t, repo, "", "branch", "--list", "blocked")
+	}
+
+	linked := filepath.Join(filepath.Dir(repo), "linked")
+	mustGit(t, repo, "worktree", "add", "-b", "feature", linked)
+	assertGitOutput(t, linked, "feature", "branch", "--show-current")
+	assertGitRefusal(
+		t,
+		linked,
+		msgDirectWorkWorktree,
+		"worktree",
+		"add",
+		"--detach",
+		filepath.Join(linked, "nested"),
+	)
+}
+
+func TestClaudeCommitsToProtectedMainOnlyInAllowedRepository(t *testing.T) {
+	repo := newSeededRepo(t)
+	mustGit(t, repo, "remote", "add", "origin", "https://github.com/example/project.git")
+
+	fakeGitHub, err := filepath.Abs(filepath.Join("testdata", "protected-gh.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bin := t.TempDir()
+	if err := os.Symlink(fakeGitHub, filepath.Join(bin, "gh")); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	enableGlobalHooks(t, repo)
+	enableNativePreCommit(t, repo, "gh")
+	t.Setenv("CLAUDECODE", "1")
+
+	commit := []string{"commit", "--allow-empty", "-m", "direct change"}
+	assertGitRefusal(t, repo, "commit blocked on protected branch", commit...)
+	mustGit(t, repo, "config", "--global", directWorkPathKey, repo)
+	mustGit(t, repo, commit...)
+	assertGitOutput(t, repo, "direct change", "log", "-1", "--format=%s", "main")
+}
+
+func restrictTemporaryDir(t *testing.T, root string) string {
+	t.Helper()
+
+	for _, temporaryRoot := range fixedTemporaryRoots {
+		if pathWithin(root, temporaryRoot) {
+			t.Skipf("the test fixture %s is inside %s", root, temporaryRoot)
+		}
+	}
+
+	temporaryDir := filepath.Join(root, "tmp")
+	if err := os.Mkdir(temporaryDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("TMPDIR", temporaryDir)
+
+	return temporaryDir
+}
+
+func assertWorktreeRemoved(t *testing.T, repo string, linked string) {
+	t.Helper()
+
 	if _, err := os.Stat(linked); !os.IsNotExist(err) {
 		t.Fatalf("stat %s = %v, want the refused worktree removed", linked, err)
 	}
@@ -87,46 +170,77 @@ func TestWorktreeInsideRepositoryClaudeFolderIsRefused(t *testing.T) {
 	}
 }
 
-func TestClaudeWorktreeOutsideTemporaryDirIsRefusedOnFirstAttempt(t *testing.T) {
+func TestClaudeWorktreeOutsideTemporaryDirIsAlwaysRefused(t *testing.T) {
 	repo := newSeededRepo(t)
 	root := filepath.Dir(repo)
-
-	for _, temporaryRoot := range fixedTemporaryRoots {
-		if pathWithin(root, temporaryRoot) {
-			t.Skipf("the test fixture %s is inside %s", root, temporaryRoot)
-		}
-	}
-
+	temporaryDir := restrictTemporaryDir(t, root)
 	linked := filepath.Join(root, "linked")
-	temporaryDir := filepath.Join(root, "tmp")
-	if err := os.Mkdir(temporaryDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
 
 	enableGlobalHooks(t, repo)
-	t.Setenv("TMPDIR", temporaryDir)
 	t.Setenv("CLAUDECODE", "1")
 
-	output, err := runGitResult(t, repo, "worktree", "add", "-b", "feature", linked)
-	temporaryCommand := "git worktree add " + filepath.Join(temporaryDir, "linked") + " feature"
+	temporaryPath := filepath.Join(temporaryDir, "linked")
+	refusal := msgWorktreeOutsideTemporaryDir + "\n" + fmt.Sprintf(
+		hintTemporaryWorktree,
+		temporaryPath,
+	)
 
-	requestedCommand := "git worktree add " + linked + " feature"
-	for _, want := range []string{
-		msgWorktreeOutsideTemporaryDir,
-		temporaryCommand,
-		requestedCommand,
+	for range 2 {
+		assertGitRefusal(t, repo, refusal, "worktree", "add", "-b", "feature", linked)
+		assertWorktreeRemoved(t, repo, linked)
+		assertGitOutput(t, repo, "main", "branch", "--format=%(refname:short)")
+	}
+
+	mustGit(t, repo, "worktree", "add", "-b", "feature", temporaryPath)
+	assertGitOutput(t, temporaryPath, "feature", "branch", "--show-current")
+
+	records, err := os.ReadDir(filepath.Join(repo, ".git", createdBranchDir))
+	if err != nil || len(records) != 0 {
+		t.Fatalf("new worktree branch records = %v, %v, want none", records, err)
+	}
+}
+
+func TestRefusedWorktreeDeletesOnlyTheBranchItCreated(t *testing.T) {
+	root := newGitFixture(t)
+	origin := newOriginRepo(t, root, "upstream")
+	mustGit(t, origin.work, "push", "origin", "main:shared")
+	repo := filepath.Join(root, "clone")
+	mustGit(t, root, "clone", origin.bare, repo)
+	linked := filepath.Join(repo, ".claude", "linked")
+	enableGlobalHooks(t, repo)
+	mustGit(t, repo, "branch", "feature")
+
+	for _, scenario := range []struct {
+		name string
+		args []string
+	}{
+		{"folder name", []string{linked}},
+		{"upstream branch", []string{"-b", "shared", linked, "origin/shared"}},
+		{"existing branch", []string{linked, "feature"}},
+		{"reset branch", []string{"-B", "feature", linked}},
 	} {
-		if err == nil || !strings.Contains(output, want) {
-			t.Fatalf("git worktree add error = %v, want output with %q:\n%s", err, want, output)
-		}
-	}
+		t.Run(
+			scenario.name,
+			func(t *testing.T) {
+				args := append([]string{"worktree", "add"}, scenario.args...)
+				assertGitRefusal(t, repo, msgClaudeWorktree, args...)
+				assertWorktreeRemoved(t, repo, linked)
+				assertGitOutput(
+					t,
+					repo,
+					"feature\nmain",
+					"branch",
+					"--sort=refname",
+					"--format=%(refname:short)",
+				)
 
-	if _, err := os.Stat(linked); !os.IsNotExist(err) {
-		t.Fatalf("stat %s = %v, want the refused worktree removed", linked, err)
+				config := gitOutputForTest(t, repo, "config", "--local", "--list")
+				if strings.Contains(config, "branch.shared.") {
+					t.Fatalf("Git configuration still has the deleted branch:\n%s", config)
+				}
+			},
+		)
 	}
-
-	mustGit(t, repo, "worktree", "add", linked, "feature")
-	assertGitOutput(t, linked, "feature", "branch", "--show-current")
 }
 
 func TestClaudeWorktreeInClaudeFolderOutsideRepositoryIsAllowed(t *testing.T) {
@@ -496,6 +610,7 @@ func referenceHooksForTest(t *testing.T) string {
 		"chain-hook.sh",
 		"protected-branch-policy.sh",
 		"invoke-dots-git-hook.sh",
+		"new-worktree-branch.sh",
 	} {
 		if err := os.Symlink(
 			filepath.Join(globalHooksDir(t), name),

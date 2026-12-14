@@ -2,13 +2,13 @@ package githook
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"golang.org/x/term"
@@ -17,21 +17,99 @@ import (
 )
 
 const (
-	claudeFolder            = ".claude"
-	worktreeConfirmationDir = "dots-worktree-confirmations"
+	claudeFolder     = ".claude"
+	createdBranchDir = "dots-new-worktree-branches"
+	hookCallerPIDKey = "DOTS_GIT_HOOK_CALLER_PID"
 )
 
 var fixedTemporaryRoots = []string{"/tmp", "/private/tmp"}
 
-func applyNewWorktree(ctx context.Context, worktreePath string, update refUpdate) error {
-	checkoutTarget := update.newValue
-	if branch, symbolic := branchFromSymbolicValue(update.newValue); symbolic {
-		checkoutTarget = branch
+func settleNewWorktree(ctx context.Context, update refUpdate, refusal *RefusalError) error {
+	branch, err := takeCreatedBranch(ctx, update)
+	if err != nil {
+		return err
 	}
 
+	if refusal == nil {
+		return nil
+	}
+
+	if branch == "" {
+		return refusal
+	}
+
+	if _, err := gitOutput(ctx, "branch", "-D", "--", branch); err != nil {
+		detail := err.Error()
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+			detail = strings.TrimSpace(string(exitErr.Stderr))
+		}
+
+		refusal.lines = append(refusal.lines, fmt.Sprintf(hintBranchNotDeleted, branch, detail))
+	}
+
+	return refusal
+}
+
+func takeCreatedBranch(ctx context.Context, update refUpdate) (string, error) {
+	callerPID, err := strconv.Atoi(os.Getenv(hookCallerPIDKey))
+	if err != nil {
+		slog.WarnContext(ctx, "reading the Git hook caller process ID", "err", err)
+
+		return "", fmt.Errorf("read %s: %w", hookCallerPIDKey, err)
+	}
+
+	commonDir, err := gitCommonDir(ctx)
+	if err != nil {
+		return "", err
+	}
+
+	recordPath := filepath.Join(commonDir, createdBranchDir, strconv.Itoa(callerPID))
+	record, err := os.ReadFile(recordPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+
+	if err != nil {
+		slog.WarnContext(ctx, "reading the new worktree branch record", "err", err)
+
+		return "", fmt.Errorf("read new worktree branch record %s: %w", recordPath, err)
+	}
+
+	if err := os.Remove(recordPath); err != nil {
+		slog.WarnContext(ctx, "removing the new worktree branch record", "err", err)
+
+		return "", fmt.Errorf("remove new worktree branch record %s: %w", recordPath, err)
+	}
+
+	commit, refName, _ := strings.Cut(strings.TrimSpace(string(record)), " ")
+	branch, symbolic := branchFromSymbolicValue(update.newValue)
+	if !symbolic || refName != headsPrefix+branch {
+		return "", nil
+	}
+
+	current, err := gitOutput(ctx, "rev-parse", "--verify", refName)
+	if err != nil {
+		return "", err
+	}
+
+	if current != commit {
+		return "", nil
+	}
+
+	return branch, nil
+}
+
+func directWorkWorktreeRefusal(worktreePath string) *RefusalError {
+	if !insideRepository(filepath.Dir(canonicalGitPath(worktreePath))) {
+		return nil
+	}
+
+	return refuse(msgDirectWorkWorktree, hintDirectWorkWorktree)
+}
+
+func newWorktreeRefusal(worktreePath string) *RefusalError {
 	temporaryPath := filepath.Join(os.TempDir(), filepath.Base(worktreePath))
-	temporaryCommand := worktreeAddCommand(temporaryPath, checkoutTarget)
-	temporaryHint := fmt.Sprintf(hintTemporaryWorktree, temporaryCommand)
+	temporaryHint := fmt.Sprintf(hintTemporaryWorktree, temporaryPath)
 
 	if claudeFolderInRepository(worktreePath) {
 		return refuse(msgClaudeWorktree, temporaryHint)
@@ -41,43 +119,7 @@ func applyNewWorktree(ctx context.Context, worktreePath string, update refUpdate
 		return nil
 	}
 
-	requestedHint := fmt.Sprintf(
-		hintRequestedWorktree,
-		worktreeAddCommand(worktreePath, checkoutTarget),
-	)
-	refusal := &RefusalError{
-		lines: []string{
-			msgWorktreeOutsideTemporaryDir,
-			temporaryHint,
-			requestedHint,
-			hintAskUserForWorktree,
-		},
-	}
-
-	return confirmWorktreeOutsideTemporaryDir(ctx, worktreePath, refusal)
-}
-
-func worktreeAddCommand(path string, checkoutTarget string) string {
-	return worktreeAddCommandStart + shellWord(path) + " " + shellWord(checkoutTarget)
-}
-
-func shellWord(value string) string {
-	safe := value != "" && strings.IndexFunc(value, unsafeShellRune) == -1
-	if safe {
-		return value
-	}
-
-	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
-}
-
-func unsafeShellRune(character rune) bool {
-	isLetter := character >= 'a' && character <= 'z' || character >= 'A' && character <= 'Z'
-	isDigit := character >= '0' && character <= '9'
-	if isLetter || isDigit {
-		return false
-	}
-
-	return !strings.ContainsRune("_-./+:@%", character)
+	return refuse(msgWorktreeOutsideTemporaryDir, temporaryHint)
 }
 
 func claudeFolderInRepository(path string) bool {
@@ -145,50 +187,4 @@ func pathWithin(path string, root string) bool {
 	parentPrefix := ".." + string(filepath.Separator)
 
 	return relative != ".." && !strings.HasPrefix(relative, parentPrefix)
-}
-
-func confirmWorktreeOutsideTemporaryDir(
-	ctx context.Context,
-	worktreePath string,
-	refusal *RefusalError,
-) error {
-	commonDir, err := gitOutput(ctx, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil {
-		return err
-	}
-
-	digest := sha256.Sum256([]byte(worktreePath))
-	markerDir := filepath.Join(canonicalGitPath(commonDir), worktreeConfirmationDir)
-	markerPath := filepath.Join(markerDir, hex.EncodeToString(digest[:]))
-
-	_, statErr := os.Stat(markerPath)
-	if statErr == nil {
-		if err := os.Remove(markerPath); err != nil {
-			slog.WarnContext(ctx, "removing worktree confirmation marker", "err", err)
-
-			return fmt.Errorf("remove worktree confirmation marker %s: %w", markerPath, err)
-		}
-
-		return nil
-	}
-
-	if !errors.Is(statErr, os.ErrNotExist) {
-		slog.WarnContext(ctx, "reading worktree confirmation marker", "err", statErr)
-
-		return fmt.Errorf("read worktree confirmation marker %s: %w", markerPath, statErr)
-	}
-
-	if err := os.MkdirAll(markerDir, 0o700); err != nil {
-		slog.WarnContext(ctx, "creating worktree confirmation folder", "err", err)
-
-		return fmt.Errorf("create worktree confirmation folder %s: %w", markerDir, err)
-	}
-
-	if err := os.WriteFile(markerPath, []byte(worktreePath+"\n"), 0o600); err != nil {
-		slog.WarnContext(ctx, "writing worktree confirmation marker", "err", err)
-
-		return fmt.Errorf("write worktree confirmation marker %s: %w", markerPath, err)
-	}
-
-	return refusal
 }

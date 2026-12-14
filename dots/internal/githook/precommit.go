@@ -13,6 +13,11 @@ import (
 	"strings"
 )
 
+const (
+	directWorkPathKey      = "goodkind.directWorkPath"
+	protectedBranchPathKey = "goodkind.protectedBranchEnforcePath"
+)
+
 var errUnknownCommitWorktree = errors.New("cannot identify the worktree for the commit")
 
 // PreCommit runs commit checks and the repository hook.
@@ -46,7 +51,7 @@ func PreCommit(ctx context.Context, args []string, stdin io.Reader, stderr io.Wr
 		dotfilesRoot = filepath.Join(home, ".dotfiles")
 	}
 
-	if err := applyCommitPolicy(ctx, repoRoot, home, stderr); err != nil {
+	if err := applyCommitPolicy(ctx, repoRoot, stderr); err != nil {
 		return err
 	}
 
@@ -61,12 +66,17 @@ func PreCommit(ctx context.Context, args []string, stdin io.Reader, stderr io.Wr
 	return runChainedPreCommit(ctx, home, args, stdin, stderr)
 }
 
-func applyCommitPolicy(ctx context.Context, repoRoot, home string, stderr io.Writer) error {
+func applyCommitPolicy(ctx context.Context, repoRoot string, stderr io.Writer) error {
 	if !harnessActive() {
 		return nil
 	}
 
-	enforced, err := protectedBranchPath(ctx, repoRoot, home)
+	direct, err := directWorkRepository(ctx)
+	if err != nil || direct {
+		return err
+	}
+
+	enforced, err := configuredPathContains(ctx, protectedBranchPathKey, repoRoot)
 	if err != nil || !enforced {
 		return err
 	}
@@ -113,15 +123,17 @@ func applyCommitPolicy(ctx context.Context, repoRoot, home string, stderr io.Wri
 	return nil
 }
 
-func protectedBranchPath(ctx context.Context, repoRoot, home string) (bool, error) {
-	command := exec.CommandContext(
-		ctx,
-		"git",
-		"config",
-		"--null",
-		"--get-all",
-		"goodkind.protectedBranchEnforcePath",
-	)
+func directWorkRepository(ctx context.Context) (bool, error) {
+	commonDir, err := gitCommonDir(ctx)
+	if err != nil {
+		return false, err
+	}
+
+	return configuredPathContains(ctx, directWorkPathKey, commonDir)
+}
+
+func configuredPathContains(ctx context.Context, key string, target string) (bool, error) {
+	command := exec.CommandContext(ctx, "git", "config", "--null", "--type=path", "--get-all", key)
 	output, err := command.Output()
 	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == 1 &&
 		len(exitErr.Stderr) == 0 {
@@ -129,29 +141,15 @@ func protectedBranchPath(ctx context.Context, repoRoot, home string) (bool, erro
 	}
 
 	if err != nil {
-		slog.WarnContext(ctx, "cannot read protected branch enforcement paths", "err", err)
+		slog.WarnContext(ctx, "cannot read configured Git paths", "key", key, "err", err)
 
-		return false, fmt.Errorf("read goodkind.protectedBranchEnforcePath: %w", err)
+		return false, fmt.Errorf("read %s: %w", key, err)
 	}
 
-	repoRoot = canonicalGitPath(repoRoot)
+	target = canonicalGitPath(target)
 
 	for path := range strings.SplitSeq(string(output), "\x00") {
-		if path == "" {
-			continue
-		}
-
-		if suffix, ok := strings.CutPrefix(path, "~"); ok {
-			path = home + suffix
-		}
-
-		if !filepath.IsAbs(path) {
-			continue
-		}
-
-		relative, err := filepath.Rel(canonicalGitPath(path), repoRoot)
-		if err == nil && relative != ".." &&
-			!strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		if filepath.IsAbs(path) && pathWithin(target, canonicalGitPath(path)) {
 			return true, nil
 		}
 	}
@@ -183,7 +181,7 @@ func runChainedPreCommit(
 		return err
 	}
 
-	commonDir, err := gitOutput(ctx, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	commonDir, err := gitCommonDir(ctx)
 	if err != nil {
 		return err
 	}

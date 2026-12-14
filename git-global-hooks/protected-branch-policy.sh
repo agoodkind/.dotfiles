@@ -1,31 +1,50 @@
 #!/usr/bin/env bash
 
-protected_branch_policy_applies() {
+path_within() {
+    [[ "$1" == "$2" || "$1" == "$2/"* ]]
+}
+
+resolve_branch_policy() {
+    local repository_paths
     local repository_root
     local configured_paths
-    local enforced_path
+    local setting
+    local configured_path
 
-    if ! repository_root="$(git rev-parse --show-toplevel)"; then
-        return 1
+    BRANCH_POLICY=none
+    if ! repository_paths="$(git rev-parse --path-format=absolute --git-common-dir --show-toplevel)"; then
+        return
     fi
-    repository_root="$(cd "$repository_root" && pwd -P)"
-    if ! configured_paths="$(git config --get-all goodkind.protectedBranchEnforcePath)"; then
-        configured_paths=""
+    REPOSITORY_COMMON_DIR="$(cd "${repository_paths%%$'\n'*}" && pwd -P)"
+    repository_root="$(cd "${repository_paths#*$'\n'}" && pwd -P)"
+    if ! configured_paths="$(git config --type=path --get-regexp '^goodkind\.(directworkpath|protectedbranchenforcepath)$')"; then
+        return
     fi
 
-    while IFS= read -r enforced_path; do
-        if [[ -z "$enforced_path" ]]; then
+    while read -r setting configured_path; do
+        if [[ ! -d "$configured_path" ]]; then
             continue
         fi
-        enforced_path="${enforced_path/#\~/$HOME}"
-        enforced_path="${enforced_path%/}"
-        if [[ -d "$enforced_path" ]]; then
-            enforced_path="$(cd "$enforced_path" && pwd -P)"
-        fi
-        if [[ "$repository_root" == "$enforced_path" || "$repository_root" == "$enforced_path/"* ]]; then
-            return 0
+        configured_path="$(cd "$configured_path" && pwd -P)"
+        if [[ "$setting" == goodkind.directworkpath ]]; then
+            if path_within "$REPOSITORY_COMMON_DIR" "$configured_path"; then
+                BRANCH_POLICY=direct
+                return
+            fi
+        elif path_within "$repository_root" "$configured_path"; then
+            BRANCH_POLICY=protected
         fi
     done <<<"$configured_paths"
+}
+
+worktree_creation_active() {
+    local worktree_dir
+
+    for worktree_dir in "$REPOSITORY_COMMON_DIR"/worktrees/*/; do
+        if [[ -e "${worktree_dir}HEAD.lock" && ! -e "${worktree_dir}HEAD" ]]; then
+            return 0
+        fi
+    done
 
     return 1
 }
