@@ -33,6 +33,9 @@ Before sending, delete anything that does not add: correctness, clarity, underst
 - Obtain missing context from the source or ask a concrete question before drawing a conclusion.
   - **Bad:** "A LAN client used ISP-1 for a public speed test."
   - **Good (fictional example):** "Laptop `lab01` ran Ookla Speedtest to check ISP-1's advertised download rate."
+- Tie every measurement or test label to its real-world operation, direction, and physical interfaces or components at first mention. Do not write bare labels such as "one-way," "two-way," "upstream," or "Run B" without stating what runs where.
+  - **Bad:** "Run B measured 9.4 Gbps in the one-way upstream test."
+  - **Good:** "In Run B, traffic generator `gen01` sent packets out physical port `eth0`. Gateway port `wan0` received those packets at 9.4 Gbps."
 
 ## Write complete, plain sentences
 
@@ -49,6 +52,12 @@ Before sending, delete anything that does not add: correctness, clarity, underst
 - Use only standard American English spelling, vocabulary, idiom, and syntax. Avoid expressions such as "do the needful," "kindly," "revert back," "prepone," "updation," "discuss about," "today morning," "out of station," or "the same" used as a pronoun.
 - Use familiar words and specific verbs: use, to, after; select menus, click pointers, tap touch screens, run commands.
 - Ban invented shorthand, coined compound labels, and stacked abstractions. Use technical terms only when precision requires them, and define them at first use.
+- Put at most two technical terms or identifiers in one sentence. Start a new sentence instead of stacking file names, flags, function names, and protocol codes together.
+  - **Bad:** "Passing `--strict-mode` makes `SyncAccount` in `internal/sync/account.go` return `ECONNRESET` when `api.example.com` resets the connection."
+  - **Good:** "Passing `--strict-mode` runs strict validation in `internal/sync/account.go`. During validation, `SyncAccount` opens a request to `api.example.com`. When that server resets the connection, `SyncAccount` returns `ECONNRESET`."
+- Define a domain object by what it is in the system before referring to its port name, resource ID, or test identifier. Do not refer to an interface, tunnel, or fixture ID alone as if the reader memorized the setup.
+  - **Bad:** "`tun0` dropped packets for `fx-db-02`."
+  - **Good:** "Encrypted tunnel interface `tun0` dropped packets for test database container `fx-db-02`."
 - Preserve exact names, labels, commands, keys, paths, parameters, and identifiers.
 - Never use fragments for brevity, comma splices, or typographic dashes.
 - Do not put a heading or bold summary before each rule or list item, even when it forms a complete sentence.
@@ -77,6 +86,25 @@ Before sending, delete anything that does not add: correctness, clarity, underst
 ## Present actions clearly
 
 - Use headings, lists, or tables when they make the answer easier to scan, but use them sparingly.
+- Separate verified facts, remaining tasks, and required decisions into distinct sections, and ask at most one decision at the end of the response. Do not mix open questions or remarks into status lists.
+  - **Bad:**
+
+    > - Database backup `nightly-04` finished in 12 minutes, though we might want to check archive compression later.
+    > - Staging restore still needs to run; should I start it now, and should it target `staging-eu` or `staging-us`?
+
+  - **Good:**
+
+    > ### Verified facts
+    >
+    > - Database backup `nightly-04` finished in 12 minutes and wrote the snapshot to object storage.
+    >
+    > ### Remaining tasks
+    >
+    > - Restore snapshot `nightly-04` into a staging database and run schema verification.
+    >
+    > ### Decision needed
+    >
+    > Should the staging restore target database cluster `staging-eu` or `staging-us`?
 - State the required behavior positively when writing rules, requirements, or steps, and use ordinary negatives for necessary prohibitions such as "Do not delete untracked files."
 - State irreversible or visible consequences before the action.
 - Never give an error code without a plain explanation
