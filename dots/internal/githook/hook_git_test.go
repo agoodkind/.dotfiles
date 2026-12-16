@@ -260,7 +260,7 @@ func TestClaudeWorktreeOutsideTemporaryDirIsAlwaysRefused(t *testing.T) {
 	t.Setenv("CLAUDECODE", "1")
 
 	temporaryPath := filepath.Join(temporaryDir, "linked")
-	refusal := msgWorktreeOutsideTemporaryDir + "\n" + fmt.Sprintf(
+	refusal := fmt.Sprintf(msgWorktreeOutsideTemporaryDir, temporaryDir) + "\n" + fmt.Sprintf(
 		hintTemporaryWorktree,
 		temporaryPath,
 	)
@@ -278,6 +278,33 @@ func TestClaudeWorktreeOutsideTemporaryDirIsAlwaysRefused(t *testing.T) {
 	if err != nil || len(records) != 0 {
 		t.Fatalf("new worktree branch records = %v, %v, want none", records, err)
 	}
+}
+
+func TestClaudeWorktreeMustUseScratchFolderWhenItExists(t *testing.T) {
+	repo := newSeededRepo(t)
+	root := filepath.Dir(repo)
+	temporaryDir := restrictTemporaryDir(t, root)
+	scratchDir := filepath.Join(root, "scratch")
+	if err := os.Mkdir(scratchDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	enableGlobalHooks(t, repo)
+	mustGit(t, repo, "config", "--global", scratchTmpDirKey, scratchDir)
+	t.Setenv("CLAUDECODE", "1")
+
+	scratchPath := filepath.Join(scratchDir, "linked")
+	refusal := fmt.Sprintf(msgWorktreeOutsideTemporaryDir, scratchDir) + "\n" + fmt.Sprintf(
+		hintTemporaryWorktree,
+		scratchPath,
+	)
+	temporaryPath := filepath.Join(temporaryDir, "linked")
+
+	assertGitRefusal(t, repo, refusal, "worktree", "add", "-b", "feature", temporaryPath)
+	assertWorktreeRemoved(t, repo, temporaryPath)
+
+	mustGit(t, repo, "worktree", "add", "-b", "feature", scratchPath)
+	assertGitOutput(t, scratchPath, "feature", "branch", "--show-current")
 }
 
 func TestRefusedWorktreeDeletesOnlyTheBranchItCreated(t *testing.T) {
@@ -537,6 +564,7 @@ func enableGlobalHooks(t *testing.T, repo string) {
 		filepath.Join(hooks, "reference-transaction-policy.sh"),
 	)
 	mustGit(t, repo, "config", "--global", "goodkind.protectedBranchEnforcePath", root)
+	mustGit(t, repo, "config", "--global", scratchTmpDirKey, filepath.Join(root, "missing-scratch"))
 	t.Setenv("DOTS_BINARY", binary)
 	t.Setenv("DOTS_BINARY_DIR", filepath.Dir(binary))
 	t.Setenv("DOTS_BUILD_HASH_FILE", filepath.Join(filepath.Dir(binary), ".dots.build.hash"))

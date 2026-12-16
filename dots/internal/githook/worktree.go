@@ -18,11 +18,15 @@ import (
 )
 
 const (
-	createdBranchDir = "dots-new-worktree-branches"
-	hookCallerPIDKey = "DOTS_GIT_HOOK_CALLER_PID"
+	createdBranchDir   = "dots-new-worktree-branches"
+	hookCallerPIDKey   = "DOTS_GIT_HOOK_CALLER_PID"
+	scratchTmpDirKey   = "goodkind.scratchTmpDir"
+	defaultScratchRoot = "/Volumes/Scratch/tmp"
 )
 
 var fixedTemporaryRoots = []string{"/tmp", "/private/tmp"}
+
+var errScratchNotDirectory = errors.New("the scratch folder is not a directory")
 
 func applyNewWorktree(
 	ctx context.Context,
@@ -153,7 +157,12 @@ func newWorktreeRefusal(
 	worktreePath string,
 	protected bool,
 ) (*RefusalError, error) {
-	temporaryPath := filepath.Join(os.TempDir(), filepath.Base(worktreePath))
+	roots, err := temporaryRoots(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	temporaryPath := filepath.Join(roots[0], filepath.Base(worktreePath))
 	temporaryHint := fmt.Sprintf(hintTemporaryWorktree, temporaryPath)
 
 	nested, err := insideOwnCheckout(ctx, worktreePath)
@@ -166,11 +175,45 @@ func newWorktreeRefusal(
 	}
 
 	if !protected || !agentenv.Active() || interactiveTerminal() ||
-		insideTemporaryDir(worktreePath) {
+		insideTemporaryDir(worktreePath, roots) {
 		return nil, nil
 	}
 
-	return refuse(msgWorktreeOutsideTemporaryDir, temporaryHint), nil
+	return refuse(fmt.Sprintf(msgWorktreeOutsideTemporaryDir, roots[0]), temporaryHint), nil
+}
+
+// temporaryRoots returns the folders that may hold an agent worktree. The
+// scratch folder replaces the OS temp folders on a host that has one.
+func temporaryRoots(ctx context.Context) ([]string, error) {
+	scratchRoot, err := gitOutput(
+		ctx,
+		"config",
+		"--type=path",
+		"--default",
+		defaultScratchRoot,
+		"--get",
+		scratchTmpDirKey,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	info, err := os.Stat(scratchRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		return append([]string{os.TempDir()}, fixedTemporaryRoots...), nil
+	}
+
+	if err != nil {
+		slog.WarnContext(ctx, "inspecting the scratch folder", "path", scratchRoot, "err", err)
+
+		return nil, fmt.Errorf("inspect scratch folder %s: %w", scratchRoot, err)
+	}
+
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%w: %s", errScratchNotDirectory, scratchRoot)
+	}
+
+	return []string{scratchRoot}, nil
 }
 
 func insideOwnCheckout(ctx context.Context, worktreePath string) (bool, error) {
@@ -232,8 +275,7 @@ func interactiveTerminal() bool {
 	return term.IsTerminal(int(os.Stderr.Fd()))
 }
 
-func insideTemporaryDir(path string) bool {
-	roots := append([]string{os.TempDir()}, fixedTemporaryRoots...)
+func insideTemporaryDir(path string, roots []string) bool {
 	paths := []string{filepath.Clean(path), canonicalGitPath(path)}
 
 	for _, root := range roots {

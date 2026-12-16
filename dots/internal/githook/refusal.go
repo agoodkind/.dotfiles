@@ -15,7 +15,7 @@ const (
 
 const (
 	msgNestedWorktree              = "error: cannot create a worktree of a repository inside that repository."
-	msgWorktreeOutsideTemporaryDir = "error: agent harness cannot create a worktree outside the OS temp directory."
+	msgWorktreeOutsideTemporaryDir = "error: agent harness cannot create a worktree outside `%s`."
 	hintTemporaryWorktree          = "  Git did not create the worktree. Create it at `%s`."
 	hintBranchNotDeleted           = "  Git could not delete the new branch %s: %s"
 	hintFoldersNotDeleted          = "  The hook could not delete the new folders: %v"
