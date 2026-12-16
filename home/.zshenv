@@ -111,6 +111,11 @@ export PATH="$HOME/.local/bin:$HOME/.local/bin/scripts:$HOME/.cache/dots/bin:$PA
 # mise-managed tool shims (resolve per-project versions from mise.toml)
 export PATH="$HOME/.local/share/mise/shims:$PATH"
 
+# swift-mk sends xcodebuild and swift build compile caching to this socket when
+# the file exists. The io.goodkind.gha-mac-broker.cas-proxy LaunchAgent creates
+# it and forwards each request to the MacBook Air's gha-mac-broker CAS.
+export SWIFT_MK_CAS_REMOTE_SERVICE_PATH="$HOME/Library/Caches/gha-mac-broker/cas-proxy.sock"
+
 if [[ -f "$HOME/.cargo/env" ]]; then
     source "$HOME/.cargo/env"
 fi
