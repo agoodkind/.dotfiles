@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -155,6 +156,49 @@ func writeTestFile(t *testing.T, path string, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestUpdateRepoWarnsAboutUnpushedCommits(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("DOTFILES_BACKGROUND_DISPATCH", "1")
+	t.Setenv("DOTDOTFILES", "")
+	parent := createParentFixture(t)
+	consumer := filepath.Join(t.TempDir(), "consumer")
+	runGit(t, parent, "clone", parent, consumer)
+	configureTestRepository(t, consumer)
+	logger := newTestLogger(t)
+	notifications := filepath.Join(home, ".cache", "dotfiles", "notifications")
+
+	updateRepoForTest(t, consumer, logger, false)
+	for _, count := range []string{"1 commit", "2 commits"} {
+		runGit(t, consumer, "commit", "--allow-empty", "-m", "Local change")
+		head := runGitOutput(t, consumer, "rev-parse", "HEAD")
+		updateRepoForTest(t, consumer, logger, false)
+		if got := runGitOutput(t, consumer, "rev-parse", "HEAD"); got != head {
+			t.Fatalf("updater changed local HEAD from %q to %q", head, got)
+		}
+
+		data, err := os.ReadFile(notifications)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		notice := string(data)
+		if strings.Count(notice, "|warn|") != 1 ||
+			!strings.Contains(notice, count+" ahead of origin/main") {
+			t.Fatalf("expected one warning for %s, got %q", count, notice)
+		}
+
+		if err := os.Remove(notifications); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	runGit(t, parent, "commit", "--allow-empty", "-m", "Remote change")
+	if _, _, _, err := UpdateRepo(t.Context(), consumer, logger); !errors.Is(err, errDiverged) {
+		t.Fatalf("expected divergence after the remote advanced, got %v", err)
 	}
 }
 

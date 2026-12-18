@@ -29,6 +29,7 @@ type remoteStatusCode string
 const (
 	dotfilesEnvKey                        = "DOTDOTFILES"
 	remoteStatusUpToDate remoteStatusCode = "up-to-date"
+	remoteStatusAhead    remoteStatusCode = "ahead"
 	remoteStatusDiverged remoteStatusCode = "diverged"
 	remoteStatusBehind   remoteStatusCode = "behind"
 	remoteStatusUnknown  remoteStatusCode = "unknown"
@@ -136,10 +137,18 @@ func runDotfilesUpdate(ctx context.Context, dotfiles string, logger *telemetry.L
 		return fmt.Errorf("running git fetch: %w", err)
 	}
 
-	remoteStatus := getRemoteStatus(ctx, dotfiles, "origin/main", logger)
-	logger.InfoContext(ctx, "  remote status: "+remoteStatus)
-	switch remoteStatusCode(remoteStatus) {
+	remoteStatus, ahead, err := getRemoteStatus(ctx, dotfiles, logger)
+	if err != nil {
+		return err
+	}
+
+	logger.InfoContext(ctx, "  remote status: "+string(remoteStatus))
+	switch remoteStatus {
 	case remoteStatusUpToDate:
+		return nil
+	case remoteStatusAhead:
+		warnAhead(ctx, logger, ahead)
+
 		return nil
 	case remoteStatusDiverged:
 		return errDiverged
@@ -345,61 +354,59 @@ func subdirectories(root string) []string {
 func getRemoteStatus(
 	ctx context.Context,
 	dotfiles string,
-	remoteRef string,
 	logger *telemetry.Logger,
-) string {
-	latest, err := cmdexec.OutputWithLoggerAndEnv(
+) (remoteStatusCode, int, error) {
+	counts, err := cmdexec.OutputWithLoggerAndEnv(
 		ctx,
 		logger,
 		nil,
 		"git",
 		"-C",
 		dotfiles,
-		"rev-parse",
-		remoteRef,
+		"rev-list",
+		"--left-right",
+		"--count",
+		"HEAD...origin/main",
 	)
-	if err != nil || strings.TrimSpace(latest) == "" {
-		return "unknown"
+	if err != nil {
+		slog.ErrorContext(ctx, "comparing HEAD with origin/main", "err", err)
+
+		return remoteStatusUnknown, 0, fmt.Errorf("comparing HEAD with origin/main: %w", err)
 	}
 
-	current, err := cmdexec.OutputWithLoggerAndEnv(
-		ctx,
-		logger,
-		nil,
-		"git",
-		"-C",
-		dotfiles,
-		"rev-parse",
-		"HEAD",
-	)
-	if err != nil || strings.TrimSpace(current) == "" {
-		return "unknown"
+	var ahead, behind int
+	if _, err := fmt.Sscan(counts, &ahead, &behind); err != nil {
+		slog.ErrorContext(ctx, "reading git revision counts", "err", err)
+
+		return remoteStatusUnknown, 0, fmt.Errorf("reading git revision counts: %w", err)
 	}
 
-	latest = strings.TrimSpace(latest)
-	current = strings.TrimSpace(current)
-	if current == latest {
-		return "up-to-date"
+	switch {
+	case ahead > 0 && behind > 0:
+		return remoteStatusDiverged, ahead, nil
+	case ahead > 0:
+		return remoteStatusAhead, ahead, nil
+	case behind > 0:
+		return remoteStatusBehind, 0, nil
+	default:
+		return remoteStatusUpToDate, 0, nil
 	}
-
-	if isMergeBaseAncestor(ctx, dotfiles, current, latest) {
-		return "behind"
-	}
-
-	if isMergeBaseAncestor(ctx, dotfiles, latest, current) {
-		return "up-to-date"
-	}
-
-	return "diverged"
 }
 
-func isMergeBaseAncestor(
-	ctx context.Context,
-	dotfiles string,
-	ancestor string,
-	descendant string,
-) bool {
-	return gitCommandSucceeds(ctx, dotfiles, "merge-base", "--is-ancestor", ancestor, descendant)
+func warnAhead(ctx context.Context, logger *telemetry.Logger, ahead int) {
+	unit := "commits"
+	if ahead == 1 {
+		unit = "commit"
+	}
+
+	message := fmt.Sprintf("Local dotfiles are %d %s ahead of origin/main.", ahead, unit)
+	logger.WarnContext(ctx, message)
+	if os.Getenv("DOTFILES_BACKGROUND_DISPATCH") == "1" {
+		logPath := os.Getenv("DOTFILES_DISPATCH_LOG")
+		if err := telemetry.Notify("warn", message, logPath, telemetry.RunID(ctx)); err != nil {
+			logger.WarnContextWithErr(ctx, "Could not queue the dotfiles warning", err)
+		}
+	}
 }
 
 func gitCommandSucceeds(ctx context.Context, worktree string, args ...string) bool {

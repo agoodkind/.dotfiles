@@ -68,7 +68,7 @@ func Run(
 			if !needed {
 				dispatchLogger.InfoContext(
 					ctx,
-					"Dotfiles are current and weekly maintenance is not due",
+					"Sync already applied the local revision and weekly maintenance is not due",
 				)
 
 				return mode, "", nil

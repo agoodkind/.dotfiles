@@ -41,7 +41,9 @@ Never switch the main worktree to a branch other than the default branch.
 
 Use the current checkout when its branch or detached state is suitable for the requested work. Otherwise create or reuse a worktree. A worktree required for any repository changes, except in `~/.dotfiles`.
 
-In `~/.dotfiles`, edit and commit directly on the default branch.
+In `~/.dotfiles`, edit and commit directly on `main`. Push the task's commits to `origin/main` unless the user requests local changes only. Do not push unrelated commits. Report a failed push immediately.
+
+After a push or repository maintenance in `~/.dotfiles`, run `git fetch origin main` and then `git status --porcelain=v2 --branch` in the main checkout. Confirm that `branch.upstream` lists `origin/main` and `branch.ab` shows `+0 -0` before reporting that the branches match. Report any unpushed commits separately from uncommitted files.
 
 Never create a worktree of a repository inside that same repository, including in `.claude`.
 
