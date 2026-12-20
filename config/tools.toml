@@ -18,13 +18,6 @@ repo = "github/gh-stack"
 install_method = "gh-extension"
 
 [[tool]]
-id = "gh-stack-skill"
-bin = "gh-stack"
-repo = "github/gh-stack"
-install_method = "gh-skill"
-destinations = [".agents/skills", ".claude/skills"]
-
-[[tool]]
 id = "zoxide"
 bin = "zoxide"
 repo = "ajeetdsouza/zoxide"
