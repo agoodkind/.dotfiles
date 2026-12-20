@@ -29,8 +29,8 @@ Choose the temporary directory root in this order:
 2. Otherwise, use `/Volumes/Scratch/tmp` when it exists.
 3. Otherwise, use `/tmp` or `/private/tmp`.
 
-Create one directory for each task under the selected `tmp` root, and place all temporary files and subdirectories for that task inside it. Do not create multiple top-level files or folders directly under `tmp`. For example, run `mktemp -d "/Volumes/External Storage/tmp/<task>.XXXXXXXX"`.
+Create one top-level directory for the session under the selected `tmp` root, such as `mktemp -d "/Volumes/External Storage/tmp/<session>.XXXXXXXX"`. Place every workstream, task, and nested temporary directory underneath that session directory instead of creating multiple top-level files or folders directly under `tmp`.
 
-Delete the task's temporary directory and any scratch artifacts after the task finishes to preserve disk space.
+Delete the session temporary directory and any scratch artifacts after the work finishes to preserve disk space.
 
 Treat the selected directory like the system `/tmp` folder. A nightly job deletes files in `/Volumes/External Storage/tmp` and `/Volumes/Scratch/tmp` after 1 day without access or modification, and Time Machine does not back them up. Store anything that must last longer somewhere else.
