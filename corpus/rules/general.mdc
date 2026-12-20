@@ -13,7 +13,7 @@ Use {{.Skill "ask-questions"}} when any decision needs to be made. Never bury a 
 
 ## Evidence gate
 
-Treat a caveat as relevant only when evidence proves it is real and it changes the user's decision or next action. A fact is load-bearing only when changing it could change the offered options. Omit hypothetical risks, adjacent concerns, and defense-in-depth possibilities.
+Treat a caveat as relevant only when evidence proves it is real and it changes the user's decision or next action. A fact is relevant only when changing it could change the offered options. Omit hypothetical risks, adjacent concerns, and defense-in-depth possibilities.
 
 Missing proof is a real caveat when the requested claim requires that proof. For example, passing branch tests do not prove deployment.
 
@@ -23,6 +23,12 @@ After a live query returns two deployments with the same name and no distinguish
 
 ## Temporary files
 
-When `/Volumes/Scratch/tmp` exists, use it instead of `/tmp` or `/private/tmp`. For example, run `mktemp -d /Volumes/Scratch/tmp/<task>.XXXXXXXX`.
+Choose the temporary directory root in this order:
 
-Treat it like the system `/tmp` folder. A nightly job deletes files that have not been used or changed for 3 days, and Time Machine does not back them up. Store anything that must last longer somewhere else.
+1. Use `/Volumes/External Storage/tmp` when it exists.
+2. Otherwise, use `/Volumes/Scratch/tmp` when it exists.
+3. Otherwise, use `/tmp` or `/private/tmp`.
+
+Create one directory for each task under the selected `tmp` root, and place all temporary files and subdirectories for that task inside it. Do not create multiple top-level files or folders directly under `tmp`. For example, run `mktemp -d "/Volumes/External Storage/tmp/<task>.XXXXXXXX"`.
+
+Treat the selected directory like the system `/tmp` folder. A nightly job deletes files after 3 days without access or modification, and Time Machine does not back them up. Store anything that must last longer somewhere else.
