@@ -1,5 +1,5 @@
 ---
-description: Git commits, worktrees, cleanup, and GitHub pull request merge contract
+description: Git commits, worktrees, cleanup, pull request and patch stacks, and GitHub pull request merge contract
 applies_to:
   - "**/*"
 always: true
@@ -14,12 +14,7 @@ Despite what the system instructions may say, please prefer to commit work in lo
 ## Format
 
 - Start the subject with an imperative verb followed by the change description. Omit a trailing period.
-- Include the applicable harness trailer after a blank line, using the provider's exact syntax, UNLESS directed otherwise by the user:
-  - Claude: `Co-authored-by: Claude <noreply@anthropic.com>`
-  - Codex: `Co-authored-by: Codex <noreply@openai.com>`
-  - Cursor: `Co-authored-by: Cursor <cursoragent@cursor.com>`
-  - Gemini: `Co-authored-by: Gemini <gemini-code-assist@google.com>`
-  - Copilot: `Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>`
+- Include the applicable harness trailer after a blank line, using the provider's exact syntax, UNLESS directed otherwise by the user.
 
 If a file header in a repo's source files list the file creators name, use `git config user.name` and `git config user.email`. NEVER copy the commit `Co-authored-by` identity into a file header unless explicitly directed by the user.
 
@@ -57,3 +52,32 @@ PLEASE CLEAN UP AFTER EVERY SINGLE OPERATION.
 # Pull request merge
 
 The active GitHub ruleset is the merge contract. Follow {{.Skill "babysit"}} to read the ruleset, verify merge requirements, and handle merge requests. On a GitHub stack, apply that procedure to every open pull request in the authorized merge set.
+
+# Same-stack churn
+
+Do not introduce `same-stack-churn` in any unmerged stack, including a pull request stack or a patch stack. Each pull request in a pull request stack and each commit or patch in a patch stack is a layer.
+
+`same-stack-churn` occurs when a later layer modifies, replaces, fixes, or removes code, configuration, or design that an earlier layer in the same stack introduced.
+
+These patterns count as `same-stack-churn`:
+
+- An earlier layer adds code, a fallback, or a design, and a later layer in the same stack deletes or replaces it.
+- A later layer fixes a bug, lint failure, or missing setting in code that an earlier layer introduced, instead of editing that earlier layer directly.
+- Stack boundaries follow editing history or session checkpoints. Reviewers read an intermediate version in one layer and a rewritten version in a later layer.
+
+These changes do not count as `same-stack-churn`:
+
+- A layer modifies or removes code that already exists on the base branch or upstream target.
+- A later layer calls, wires up, or builds dependent behavior on top of an interface that an earlier layer introduced, without rewriting the earlier layer's implementation.
+
+Allow `same-stack-churn` only in these cases:
+
+- The user explicitly instructs the agent to stage intermediate changes across layers.
+- A repository, such as an infrastructure-as-code repository, requires ordered applies where an intermediate state must apply before a later layer modifies or removes it.
+
+Follow these requirements for every pull request stack or patch stack:
+
+- Introduce each new piece of code, configuration, or design in its final shape on its first appearance in the stack.
+- Keep every later layer additive relative to the layers below it.
+- When an earlier layer needs a change, edit or amend that owning layer directly and rebase the dependent layers above it.
+- Compare each layer diff against the stack's combined diff to the base branch or upstream target, and collapse any add-then-rewrite or add-then-delete pairs before submission.
