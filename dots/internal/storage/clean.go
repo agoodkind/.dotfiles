@@ -98,6 +98,10 @@ func pruneTempRoot(ctx context.Context, tempRoot string, cutoff time.Time) (int,
 		".",
 		func(relPath string, entry fs.DirEntry, walkErr error) error {
 			if walkErr == nil && relPath != "." {
+				if entry.IsDir() && hasGitMarker(root, relPath) {
+					return fs.SkipDir
+				}
+
 				pruneTempEntry(ctx, root, relPath, entry, cutoff, &candidateDirs, &filesRemoved)
 			}
 
@@ -108,6 +112,12 @@ func pruneTempRoot(ctx context.Context, tempRoot string, cutoff time.Time) (int,
 	dirsRemoved := removeOldEmptyDirs(ctx, root, candidateDirs, cutoff)
 
 	return filesRemoved, dirsRemoved
+}
+
+func hasGitMarker(root *os.Root, relPath string) bool {
+	_, err := root.Lstat(filepath.Join(relPath, ".git"))
+
+	return err == nil
 }
 
 func pruneTempEntry(

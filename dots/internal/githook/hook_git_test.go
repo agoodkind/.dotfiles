@@ -519,6 +519,7 @@ func newGitFixture(t *testing.T) string {
 	}
 
 	t.Setenv("HOME", home)
+	t.Setenv("TMPDIR", filepath.Dir(root))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(root, "gitconfig"))
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")

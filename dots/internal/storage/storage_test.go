@@ -116,8 +116,12 @@ func TestCleanPrunesOldTempAndEnforcesCacheCaps(t *testing.T) {
 
 	oldFile := filepath.Join(tempRoot, "stale.txt")
 	newFile := filepath.Join(tempRoot, "fresh.txt")
+	worktreeFile := filepath.Join(tempRoot, "wt-repo", "tracked.txt")
+	worktreeGit := filepath.Join(tempRoot, "wt-repo", ".git")
 	writeSizedFile(t, oldFile, 16, oldTime)
 	writeSizedFile(t, newFile, 16, newTime)
+	writeSizedFile(t, worktreeFile, 16, oldTime)
+	writeSizedFile(t, worktreeGit, 16, oldTime)
 
 	cacheRoot := filepath.Join(root, "caches")
 	oldBucket := filepath.Join(cacheRoot, "cargo", "aa", "oldhash")
@@ -155,6 +159,10 @@ func TestCleanPrunesOldTempAndEnforcesCacheCaps(t *testing.T) {
 
 	if _, err := os.Stat(newFile); err != nil {
 		t.Fatalf("expected %s to remain: %v", newFile, err)
+	}
+
+	if _, err := os.Stat(worktreeFile); err != nil {
+		t.Fatalf("expected git worktree file %s to remain: %v", worktreeFile, err)
 	}
 }
 
