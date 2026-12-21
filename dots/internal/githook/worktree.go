@@ -12,8 +12,10 @@ import (
 	"strings"
 	"syscall"
 
-	gogit "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-billy/v5/osfs"
 	gitcfg "github.com/go-git/go-git/v5/config"
+	"github.com/go-git/go-git/v5/plumbing/cache"
+	"github.com/go-git/go-git/v5/storage/filesystem"
 	"golang.org/x/term"
 
 	"goodkind.io/.dotfiles/internal/agentenv"
@@ -270,25 +272,27 @@ func readScratchTmpDirConfig(ctx context.Context) (string, error) {
 	return scratchOptionFromConfig(systemCfg), nil
 }
 
+// readRepoScratchTmpDir reads the scratch setting from the shared repository
+// config file.
+//
+// It reads the file through go-git storage instead of opening the
+// repository. The go-git v5 repository open rejects extensions such as
+// worktreeConfig, which plain Git accepts.
+//
+// Result for a repository config that contains this section:
+//
+//	[goodkind]
+//		scratchTmpDir = /Volumes/Scratch/tmp
+//
+//	"/Volumes/Scratch/tmp", nil
 func readRepoScratchTmpDir(ctx context.Context) (string, error) {
-	repo, err := gogit.PlainOpenWithOptions(
-		".",
-		&gogit.PlainOpenOptions{
-			DetectDotGit:          true,
-			EnableDotGitCommonDir: true,
-		},
-	)
-	if errors.Is(err, gogit.ErrRepositoryNotExists) {
-		return "", nil
-	}
-
+	commonDir, err := gitCommonDir(ctx)
 	if err != nil {
-		slog.WarnContext(ctx, "opening repository for scratch config", "err", err)
-
-		return "", fmt.Errorf("open repository for %s: %w", scratchTmpDirKey, err)
+		return "", err
 	}
 
-	cfg, err := repo.Config()
+	repoStorage := filesystem.NewStorage(osfs.New(commonDir), cache.NewObjectLRUDefault())
+	cfg, err := repoStorage.Config()
 	if err != nil {
 		slog.WarnContext(ctx, "reading repository git config", "err", err)
 

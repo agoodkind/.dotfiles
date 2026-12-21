@@ -307,6 +307,34 @@ func TestClaudeWorktreeMustUseScratchFolderWhenItExists(t *testing.T) {
 	assertGitOutput(t, scratchPath, "feature", "branch", "--show-current")
 }
 
+func TestClaudeWorktreeReadsRepositoryScratchFolderWithWorktreeConfig(t *testing.T) {
+	repo := newSeededRepo(t)
+	root := filepath.Dir(repo)
+	temporaryDir := restrictTemporaryDir(t, root)
+	scratchDir := filepath.Join(root, "scratch")
+	if err := os.Mkdir(scratchDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	enableGlobalHooks(t, repo)
+	mustGit(t, repo, "config", "--local", "extensions.worktreeConfig", "true")
+	mustGit(t, repo, "config", "--local", scratchTmpDirKey, scratchDir)
+	t.Setenv("CLAUDECODE", "1")
+
+	scratchPath := filepath.Join(scratchDir, "linked")
+	refusal := fmt.Sprintf(msgWorktreeOutsideTemporaryDir, scratchDir) + "\n" + fmt.Sprintf(
+		hintTemporaryWorktree,
+		scratchPath,
+	)
+	temporaryPath := filepath.Join(temporaryDir, "linked")
+
+	assertGitRefusal(t, repo, refusal, "worktree", "add", "-b", "feature", temporaryPath)
+	assertWorktreeRemoved(t, repo, temporaryPath)
+
+	mustGit(t, repo, "worktree", "add", "-b", "feature", scratchPath)
+	assertGitOutput(t, scratchPath, "feature", "branch", "--show-current")
+}
+
 func TestRefusedWorktreeDeletesOnlyTheBranchItCreated(t *testing.T) {
 	root := newGitFixture(t)
 	origin := newOriginRepo(t, root, "upstream")
