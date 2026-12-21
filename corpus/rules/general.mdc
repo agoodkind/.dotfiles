@@ -26,11 +26,11 @@ After a live query returns two deployments with the same name and no distinguish
 Choose the temporary directory root in this order:
 
 1. Use `/Volumes/External Storage/tmp` when it exists.
-2. Otherwise, use `/Volumes/Scratch/tmp` when it exists.
+2. Otherwise, use `/Volumes/Storage/tmp` when it exists.
 3. Otherwise, use `/tmp` or `/private/tmp`.
 
 Create one top-level directory for the session under the selected `tmp` root, such as `mktemp -d "/Volumes/External Storage/tmp/<session>.XXXXXXXX"`. Place every workstream, task, and nested temporary directory underneath that session directory instead of creating multiple top-level files or folders directly under `tmp`.
 
 Delete the session temporary directory and any scratch artifacts after the work finishes to preserve disk space.
 
-Treat the selected directory like the system `/tmp` folder. A nightly job deletes files in `/Volumes/External Storage/tmp` and `/Volumes/Scratch/tmp` after 1 day without access or modification, and Time Machine does not back them up. Store anything that must last longer somewhere else.
+Treat the selected directory like the system `/tmp` folder. A nightly job deletes files in `/Volumes/External Storage/tmp` and `/Volumes/Storage/tmp` after 1 day without access or modification, and Time Machine does not back them up. Store anything that must last longer somewhere else.

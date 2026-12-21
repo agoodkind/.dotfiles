@@ -21,7 +21,7 @@ const (
 	createdBranchDir   = "dots-new-worktree-branches"
 	hookCallerPIDKey   = "DOTS_GIT_HOOK_CALLER_PID"
 	scratchTmpDirKey   = "goodkind.scratchTmpDir"
-	defaultScratchRoot = "/Volumes/Scratch/tmp"
+	defaultScratchRoot = "/Volumes/Storage/tmp"
 )
 
 var fixedTemporaryRoots = []string{"/tmp", "/private/tmp"}
