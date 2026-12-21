@@ -17,6 +17,7 @@ import (
 	"golang.org/x/term"
 
 	"goodkind.io/.dotfiles/internal/agentenv"
+	"goodkind.io/.dotfiles/internal/storage"
 )
 
 const (
@@ -243,7 +244,7 @@ func configuredScratchRoots(ctx context.Context) ([]string, error) {
 		return []string{expandHomePath(configured)}, nil
 	}
 
-	return defaultScratchRoots, nil
+	return storage.TempRoots("", defaultScratchRoots), nil
 }
 
 func readScratchTmpDirConfig(ctx context.Context) (string, error) {

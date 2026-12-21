@@ -1,0 +1,10 @@
+[Unit]
+Description=Watch mount paths for dots build-root routing
+
+[Path]
+{{- range .WatchPaths}}
+PathChanged={{.}}
+{{- end}}
+
+[Install]
+WantedBy=default.target

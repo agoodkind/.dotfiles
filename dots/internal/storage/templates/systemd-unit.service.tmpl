@@ -1,0 +1,6 @@
+[Unit]
+Description={{.Description}}
+
+[Service]
+Type=oneshot
+ExecStart={{.DotsBinary}} storage {{.Subcommand}}

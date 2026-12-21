@@ -13,6 +13,7 @@ import (
 
 	"goodkind.io/.dotfiles/internal/gitdir"
 	"goodkind.io/.dotfiles/internal/runner"
+	"goodkind.io/.dotfiles/internal/storage"
 	"goodkind.io/.dotfiles/internal/sync/compilation"
 	"goodkind.io/.dotfiles/internal/sync/corpus"
 	"goodkind.io/.dotfiles/internal/sync/logrotate"
@@ -452,7 +453,39 @@ func runConfigSteps(
 		return err
 	}
 
-	return nil
+	return step(
+		"Configuring storage services",
+		false,
+		func(ctx context.Context) error {
+			cfg, err := storage.Load("")
+			if errors.Is(err, os.ErrNotExist) {
+				logger.InfoContext(ctx, "  no XDG storage.toml present; skipping storage services")
+
+				return nil
+			}
+
+			if err != nil {
+				slog.ErrorContext(ctx, "sync: loading storage config", "err", err)
+
+				return fmt.Errorf("load storage config: %w", err)
+			}
+
+			dotsBinary, err := os.Executable()
+			if err != nil {
+				slog.ErrorContext(ctx, "sync: resolving dots binary path", "err", err)
+
+				return fmt.Errorf("resolve dots binary path: %w", err)
+			}
+
+			if err := storage.InstallServices(ctx, dotsBinary, cfg, options.DryRun); err != nil {
+				slog.ErrorContext(ctx, "sync: installing storage services", "err", err)
+
+				return fmt.Errorf("install storage services: %w", err)
+			}
+
+			return nil
+		},
+	)
 }
 
 func runUpdateSteps(

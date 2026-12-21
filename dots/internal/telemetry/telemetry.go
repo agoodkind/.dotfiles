@@ -61,9 +61,9 @@ func ConfigureDefaultSlogFromEnv() {
 	slog.SetDefault(slog.New(handler))
 }
 
-// cacheLogNames are the log files this binary opens under the dotfiles cache
-// directory. Each is resolved independently at its own entry point, so this
-// list exists for maintenance rather than for resolution.
+// cacheLogNames lists the log files this binary opens under the dotfiles cache
+// directory. Each entry point resolves its own path independently. Maintenance
+// reads this list as one set.
 var cacheLogNames = []string{
 	"bootstrap.log",
 	"sync.log",
@@ -71,11 +71,11 @@ var cacheLogNames = []string{
 	"install.log",
 	"uninstall.log",
 	"cursor.log",
+	"storage.log",
 }
 
 // KnownLogPaths returns every log file this binary appends to. Maintenance
-// that operates on logs as a set, such as rotation, uses this so it cannot
-// drift from the entry points that open them.
+// steps such as rotation read this list to match every open log path.
 func KnownLogPaths() []string {
 	paths := make([]string, 0, len(cacheLogNames)+1)
 	paths = append(paths, dispatchLogPath())
@@ -401,17 +401,17 @@ func streamName(stream io.Writer) string {
 	return "other"
 }
 
-// WithRun returns a child of ctx carrying a per-run correlation identity (a
-// trace id and span id), minting one when ctx does not already carry it. Every
-// record logged with the returned context then carries trace_id and span_id,
-// and RunID exposes the durable id for the notification banner.
+// WithRun returns a child of ctx with a per-run correlation identity (a
+// trace id and span id), minting one when ctx omits it. Every record logged
+// with the returned context includes trace_id and span_id. RunID returns the
+// durable id for the notification banner.
 func WithRun(ctx context.Context) context.Context {
 	runCtx, _ := correlation.Ensure(ctx, "")
 	return runCtx
 }
 
-// RunID returns the durable correlation id (the trace id) carried by ctx, or
-// the empty string when ctx carries no run identity.
+// RunID returns the durable correlation id (the trace id) attached to ctx, or
+// the empty string when ctx does not include a run identity.
 func RunID(ctx context.Context) string {
 	return string(correlation.FromContext(ctx).TraceID)
 }

@@ -1,0 +1,206 @@
+package storage
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestLoadExpandsXDGPaths(t *testing.T) {
+	root := t.TempDir()
+	cacheHome := filepath.Join(root, "xdg-cache")
+	t.Setenv("XDG_CACHE_HOME", cacheHome)
+
+	configDir := filepath.Join(root, "config")
+	if err := os.MkdirAll(configDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	tomlData := `
+[temp_cleanup]
+max_age_days = 1
+roots = ["${XDG_CACHE_HOME}/tmp"]
+
+[build_root]
+link_path = "${XDG_CACHE_HOME}/build-root"
+watch_paths = ["/Volumes"]
+subdirs = ["cargo"]
+candidates = [
+    { volume = "/Volumes/External Storage", root = "/Volumes/External Storage/Caches" },
+]
+`
+	cfgPath := filepath.Join(configDir, "storage.toml")
+	if err := os.WriteFile(cfgPath, []byte(tomlData), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Load(cfgPath)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+
+	wantLink := filepath.Join(cacheHome, "build-root")
+	if cfg.BuildRoot.LinkPath != wantLink {
+		t.Fatalf("LinkPath = %q, want %q", cfg.BuildRoot.LinkPath, wantLink)
+	}
+
+	wantTemp := filepath.Join(cacheHome, "tmp")
+	if len(cfg.TempCleanup.Roots) != 1 || cfg.TempCleanup.Roots[0] != wantTemp {
+		t.Fatalf("TempCleanup.Roots = %v, want [%q]", cfg.TempCleanup.Roots, wantTemp)
+	}
+}
+
+func TestSyncLinksSelectsPrimaryAndFallsBack(t *testing.T) {
+	root := t.TempDir()
+	externalVol := filepath.Join(root, "external")
+	storageVol := filepath.Join(root, "storage")
+	linkPath := filepath.Join(root, "cache", "build-root")
+
+	if err := os.MkdirAll(storageVol, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := Config{
+		BuildRoot: BuildRootConfig{
+			LinkPath: linkPath,
+			Subdirs:  []string{"cargo", "go-build"},
+			Candidates: []BuildCandidate{
+				{Volume: externalVol, Root: filepath.Join(externalVol, "Caches")},
+				{Volume: storageVol, Root: storageVol},
+			},
+		},
+	}
+
+	target, err := SyncLinks(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("SyncLinks() fallback error = %v", err)
+	}
+
+	if target != storageVol {
+		t.Fatalf("fallback target = %q, want %q", target, storageVol)
+	}
+
+	if err := os.MkdirAll(externalVol, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	target, err = SyncLinks(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("SyncLinks() primary error = %v", err)
+	}
+
+	wantPrimary := filepath.Join(externalVol, "Caches")
+	if target != wantPrimary {
+		t.Fatalf("primary target = %q, want %q", target, wantPrimary)
+	}
+
+	gotLink, err := os.Readlink(linkPath)
+	if err != nil || gotLink != wantPrimary {
+		t.Fatalf("symlink target = %q (err=%v), want %q", gotLink, err, wantPrimary)
+	}
+}
+
+func TestCleanPrunesOldTempAndEnforcesCacheCaps(t *testing.T) {
+	root := t.TempDir()
+	now := time.Date(2026, 12, 20, 16, 0, 0, 0, time.UTC)
+	oldTime := now.Add(-48 * time.Hour)
+	newTime := now.Add(-1 * time.Hour)
+
+	tempRoot := filepath.Join(root, "tmp")
+	if err := os.MkdirAll(tempRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	oldFile := filepath.Join(tempRoot, "stale.txt")
+	newFile := filepath.Join(tempRoot, "fresh.txt")
+	writeSizedFile(t, oldFile, 16, oldTime)
+	writeSizedFile(t, newFile, 16, newTime)
+
+	cacheRoot := filepath.Join(root, "caches")
+	oldBucket := filepath.Join(cacheRoot, "cargo", "aa", "oldhash")
+	newBucket := filepath.Join(cacheRoot, "cargo", "bb", "newhash")
+	writeSizedFile(t, filepath.Join(oldBucket, "blob.bin"), 64, oldTime)
+	writeSizedFile(t, filepath.Join(newBucket, "blob.bin"), 64, newTime)
+	_ = os.Chtimes(oldBucket, oldTime, oldTime)
+	_ = os.Chtimes(newBucket, newTime, newTime)
+
+	cfg := Config{
+		TempCleanup: TempCleanupConfig{
+			MaxAgeDays: 1,
+			Roots:      []string{tempRoot},
+		},
+		CacheCaps: CacheCapsConfig{
+			Roots: []string{cacheRoot},
+			Rules: []CacheCapRule{
+				{Name: "cargo", MaxGB: 1, Mode: modeSubdirs, BucketDepth: 2},
+			},
+		},
+	}
+
+	report, err := Clean(context.Background(), cfg, now)
+	if err != nil {
+		t.Fatalf("Clean() error = %v", err)
+	}
+
+	if report.TempFilesRemoved != 1 {
+		t.Fatalf("TempFilesRemoved = %d, want 1", report.TempFilesRemoved)
+	}
+
+	if _, err := os.Stat(oldFile); !os.IsNotExist(err) {
+		t.Fatalf("expected %s to be deleted", oldFile)
+	}
+
+	if _, err := os.Stat(newFile); err != nil {
+		t.Fatalf("expected %s to remain: %v", newFile, err)
+	}
+}
+
+func TestRenderUnitsIncludeConfiguredScheduleAndWatchPaths(t *testing.T) {
+	schedule := ScheduleConfig{CleanHour: 3, CleanMinute: 15}
+	plist, err := RenderLaunchdCleanPlist("/home/u/.local/bin/dots", "/home/u/Logs", schedule)
+	if err != nil {
+		t.Fatalf("RenderLaunchdCleanPlist() error = %v", err)
+	}
+
+	if !strings.Contains(plist, "<integer>3</integer>") ||
+		!strings.Contains(plist, "<integer>15</integer>") {
+		t.Fatalf("unexpected launchd clean plist:\n%s", plist)
+	}
+
+	timer, err := RenderSystemdCleanTimer(schedule)
+	if err != nil {
+		t.Fatalf("RenderSystemdCleanTimer() error = %v", err)
+	}
+
+	if !strings.Contains(timer, "OnCalendar=*-*-* 03:15:00") {
+		t.Fatalf("unexpected systemd timer:\n%s", timer)
+	}
+
+	pathUnit, err := RenderSystemdLinksPath([]string{"/Volumes", "/mnt"})
+	if err != nil {
+		t.Fatalf("RenderSystemdLinksPath() error = %v", err)
+	}
+
+	if !strings.Contains(pathUnit, "PathChanged=/Volumes") ||
+		!strings.Contains(pathUnit, "PathChanged=/mnt") {
+		t.Fatalf("unexpected systemd path unit:\n%s", pathUnit)
+	}
+}
+
+func writeSizedFile(t *testing.T, path string, size int, modTime time.Time) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(path, make([]byte, size), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Chtimes(path, modTime, modTime); err != nil {
+		t.Fatal(err)
+	}
+}

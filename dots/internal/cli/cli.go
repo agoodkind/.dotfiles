@@ -97,6 +97,7 @@ func newRoot() *cobra.Command {
 		newCursorCmd(),
 		newLockCmd(),
 		newPerfCmd(),
+		newStorageCmd(),
 		newGitHookCmd(),
 		newRecoveryCmd(),
 		&cobra.Command{

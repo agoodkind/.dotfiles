@@ -1,0 +1,9 @@
+[Unit]
+Description=Run dots storage cleanup daily
+
+[Timer]
+OnCalendar=*-*-* {{printf "%02d:%02d:00" .CleanHour .CleanMinute}}
+Persistent=true
+
+[Install]
+WantedBy=timers.target
