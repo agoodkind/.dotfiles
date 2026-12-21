@@ -172,6 +172,7 @@ func TestUpdateRepoWarnsAboutUnpushedCommits(t *testing.T) {
 	notifications := filepath.Join(home, ".cache", "dotfiles", "notifications")
 
 	updateRepoForTest(t, consumer, logger, false)
+
 	for _, count := range []string{"1 commit", "2 commits"} {
 		runGit(t, consumer, "commit", "--allow-empty", "-m", "Local change")
 		head := runGitOutput(t, consumer, "rev-parse", "HEAD")
