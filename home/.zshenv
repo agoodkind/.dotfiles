@@ -117,7 +117,7 @@ export PATH="$HOME/.local/share/mise/shims:$PATH"
 export SWIFT_MK_CAS_REMOTE_SERVICE_PATH="$HOME/Library/Caches/gha-mac-broker/cas-proxy.sock"
 
 if [[ -r "$HOME/.config/clyde/secrets/adapter-token" ]]; then
-    export CLYDE_ADAPTER_TOKEN="$(<"$HOME/.config/clyde/secrets/adapter-token")"
+    export CODEX_CLYDE_API_KEY="$(<"$HOME/.config/clyde/secrets/adapter-token")"
 fi
 
 if [[ -f "$HOME/.cargo/env" ]]; then
