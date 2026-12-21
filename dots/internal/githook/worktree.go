@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 
+	gogit "github.com/go-git/go-git/v5"
+	gitcfg "github.com/go-git/go-git/v5/config"
 	"golang.org/x/term"
 
 	"goodkind.io/.dotfiles/internal/agentenv"
@@ -21,10 +23,17 @@ const (
 	createdBranchDir   = "dots-new-worktree-branches"
 	hookCallerPIDKey   = "DOTS_GIT_HOOK_CALLER_PID"
 	scratchTmpDirKey   = "goodkind.scratchTmpDir"
-	defaultScratchRoot = "/Volumes/Storage/tmp"
+	scratchSectionName = "goodkind"
+	scratchOptionName  = "scratchTmpDir"
 )
 
-var fixedTemporaryRoots = []string{"/tmp", "/private/tmp"}
+var (
+	defaultScratchRoots = []string{
+		"/Volumes/External Storage/tmp",
+		"/Volumes/Storage/tmp",
+	}
+	fixedTemporaryRoots = []string{"/tmp", "/private/tmp"}
+)
 
 var errScratchNotDirectory = errors.New("the scratch folder is not a directory")
 
@@ -182,38 +191,187 @@ func newWorktreeRefusal(
 	return refuse(fmt.Sprintf(msgWorktreeOutsideTemporaryDir, roots[0]), temporaryHint), nil
 }
 
-// temporaryRoots returns the folders that may hold an agent worktree. The
-// scratch folder replaces the OS temp folders on a host that has one.
+// temporaryRoots returns the folders that may hold an agent worktree.
+// Existing scratch folders replace the OS temp folders on a host that has them.
 func temporaryRoots(ctx context.Context) ([]string, error) {
-	scratchRoot, err := gitOutput(
-		ctx,
-		"config",
-		"--type=path",
-		"--default",
-		defaultScratchRoot,
-		"--get",
-		scratchTmpDirKey,
-	)
+	candidates, err := configuredScratchRoots(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	info, err := os.Stat(scratchRoot)
-	if errors.Is(err, os.ErrNotExist) {
-		return append([]string{os.TempDir()}, fixedTemporaryRoots...), nil
+	existing := make([]string, 0, len(candidates))
+	for _, candidate := range candidates {
+		info, statErr := os.Stat(candidate)
+		if errors.Is(statErr, os.ErrNotExist) {
+			continue
+		}
+
+		if statErr != nil {
+			slog.WarnContext(
+				ctx,
+				"inspecting the scratch folder",
+				"path",
+				candidate,
+				"err",
+				statErr,
+			)
+
+			return nil, fmt.Errorf("inspect scratch folder %s: %w", candidate, statErr)
+		}
+
+		if !info.IsDir() {
+			return nil, fmt.Errorf("%w: %s", errScratchNotDirectory, candidate)
+		}
+
+		existing = append(existing, candidate)
+	}
+
+	if len(existing) > 0 {
+		return existing, nil
+	}
+
+	return append([]string{os.TempDir()}, fixedTemporaryRoots...), nil
+}
+
+func configuredScratchRoots(ctx context.Context) ([]string, error) {
+	configured, err := readScratchTmpDirConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	if configured != "" {
+		return []string{expandHomePath(configured)}, nil
+	}
+
+	return defaultScratchRoots, nil
+}
+
+func readScratchTmpDirConfig(ctx context.Context) (string, error) {
+	if value, err := readRepoScratchTmpDir(ctx); err != nil || value != "" {
+		return value, err
+	}
+
+	if value, err := readGlobalScratchTmpDir(ctx); err != nil || value != "" {
+		return value, err
+	}
+
+	if os.Getenv("GIT_CONFIG_NOSYSTEM") == "1" {
+		return "", nil
+	}
+
+	systemCfg, err := gitcfg.LoadConfig(gitcfg.SystemScope)
+	if err != nil {
+		slog.WarnContext(ctx, "reading system git config", "err", err)
+
+		return "", fmt.Errorf("read system git config: %w", err)
+	}
+
+	return scratchOptionFromConfig(systemCfg), nil
+}
+
+func readRepoScratchTmpDir(ctx context.Context) (string, error) {
+	repo, err := gogit.PlainOpenWithOptions(
+		".",
+		&gogit.PlainOpenOptions{
+			DetectDotGit:          true,
+			EnableDotGitCommonDir: true,
+		},
+	)
+	if errors.Is(err, gogit.ErrRepositoryNotExists) {
+		return "", nil
 	}
 
 	if err != nil {
-		slog.WarnContext(ctx, "inspecting the scratch folder", "path", scratchRoot, "err", err)
+		slog.WarnContext(ctx, "opening repository for scratch config", "err", err)
 
-		return nil, fmt.Errorf("inspect scratch folder %s: %w", scratchRoot, err)
+		return "", fmt.Errorf("open repository for %s: %w", scratchTmpDirKey, err)
 	}
 
-	if !info.IsDir() {
-		return nil, fmt.Errorf("%w: %s", errScratchNotDirectory, scratchRoot)
+	cfg, err := repo.Config()
+	if err != nil {
+		slog.WarnContext(ctx, "reading repository git config", "err", err)
+
+		return "", fmt.Errorf("read repository git config: %w", err)
 	}
 
-	return []string{scratchRoot}, nil
+	return scratchOptionFromConfig(cfg), nil
+}
+
+func readGlobalScratchTmpDir(ctx context.Context) (string, error) {
+	if globalPath := os.Getenv("GIT_CONFIG_GLOBAL"); globalPath != "" {
+		return readScratchTmpDirFile(ctx, globalPath)
+	}
+
+	globalCfg, err := gitcfg.LoadConfig(gitcfg.GlobalScope)
+	if err != nil {
+		slog.WarnContext(ctx, "reading global git config", "err", err)
+
+		return "", fmt.Errorf("read global git config: %w", err)
+	}
+
+	return scratchOptionFromConfig(globalCfg), nil
+}
+
+func readScratchTmpDirFile(ctx context.Context, path string) (string, error) {
+	cleanPath := filepath.Clean(path)
+	root, err := os.OpenRoot(filepath.Dir(cleanPath))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+
+	if err != nil {
+		slog.WarnContext(ctx, "opening GIT_CONFIG_GLOBAL dir", "path", cleanPath, "err", err)
+
+		return "", fmt.Errorf("open GIT_CONFIG_GLOBAL dir %s: %w", cleanPath, err)
+	}
+
+	defer func() { _ = root.Close() }()
+
+	file, err := root.Open(filepath.Base(cleanPath))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+
+	if err != nil {
+		slog.WarnContext(ctx, "opening GIT_CONFIG_GLOBAL", "path", cleanPath, "err", err)
+
+		return "", fmt.Errorf("open GIT_CONFIG_GLOBAL %s: %w", cleanPath, err)
+	}
+
+	defer func() { _ = file.Close() }()
+
+	cfg, err := gitcfg.ReadConfig(file)
+	if err != nil {
+		slog.WarnContext(ctx, "parsing GIT_CONFIG_GLOBAL", "path", cleanPath, "err", err)
+
+		return "", fmt.Errorf("parse GIT_CONFIG_GLOBAL %s: %w", cleanPath, err)
+	}
+
+	return scratchOptionFromConfig(cfg), nil
+}
+
+func scratchOptionFromConfig(cfg *gitcfg.Config) string {
+	if cfg == nil || cfg.Raw == nil || !cfg.Raw.HasSection(scratchSectionName) {
+		return ""
+	}
+
+	return strings.TrimSpace(cfg.Raw.Section(scratchSectionName).Option(scratchOptionName))
+}
+
+func expandHomePath(path string) string {
+	if path == "~" {
+		if home, err := os.UserHomeDir(); err == nil {
+			return home
+		}
+	}
+
+	if rest, ok := strings.CutPrefix(path, "~/"); ok {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, rest)
+		}
+	}
+
+	return path
 }
 
 func insideOwnCheckout(ctx context.Context, worktreePath string) (bool, error) {
