@@ -95,13 +95,15 @@ setopt COMBINING_CHARS
 # Unshadow /usr/bin/log. /etc/zshrc does this only for interactive shells.
 disable log
 
-# Bypass /etc/zprofile path_helper: source a cached version of its output.
-# Cache is invalidated when /etc/paths.d/ is newer than the cache file.
-# /etc/zprofile checks _PATH_HELPER_DONE and skips path_helper if set.
+# Keep the path_helper order and include directories that the parent added.
 typeset -gi _PATH_HELPER_DONE=0
 _path_cache="${HOME}/.cache/zsh_startup/path_cache.zsh"
 if [[ -f "$_path_cache" && "$_path_cache" -nt /etc/paths.d ]]; then
+    _inherited_path=("${path[@]}")
     source "$_path_cache"
+    path+=("${_inherited_path[@]}")
+    path=("${(@u)path}")
+    unset _inherited_path
     _PATH_HELPER_DONE=1
 fi
 unset _path_cache

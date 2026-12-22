@@ -570,6 +570,23 @@ print -r -- "suggestion=$suggestion"
 	}
 }
 
+func TestZshenvPreservesInheritedPath(t *testing.T) {
+	if _, err := os.Stat("/etc/paths.d"); os.IsNotExist(err) {
+		t.Skip("Zsh checks cache freshness against /etc/paths.d.")
+	}
+
+	cmd := exec.Command("zsh", "-f", "testdata/path-cache.zsh", t.TempDir())
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("loading the path cache: %v\n%s", err, output)
+	}
+
+	const want = "/cached:/usr/bin:/bin:/Rex Server/bin:/tools"
+	if !strings.HasSuffix(strings.TrimSpace(string(output)), ":"+want) {
+		t.Fatalf("expected PATH to end with %q, got %q", want, output)
+	}
+}
+
 func TestZshenvDisablesLogBuiltin(t *testing.T) {
 	repoRoot := repositoryRoot(t)
 	homeDirectory := t.TempDir()
