@@ -9,37 +9,17 @@ ZINIT[OPTIMIZE_OUT_DISK_ACCESSES]=1
 
 typeset -ga _PERF_TREE_DEFERRED=()
 
-# Runs zsh completion without fzf-tab and without printing the match list.
-function _dotfiles_complete_without_list() {
-    local complete_status=0
-    _ftb__main_complete "$@" || complete_status=$?
-    compstate[list]=''
-    if ((compstate[nmatches] > 1)); then
-        compstate[insert]=unambiguous
-    fi
-    return $complete_status
-}
-
-# Keeps the completion only when it adds text that the autosuggestion also contains.
+# Accepts the autosuggestion when one is showing and otherwise runs fzf-tab.
 function _dotfiles_tab_complete_or_accept() {
-    if [[ -z "$POSTDISPLAY" ]]; then
-        zle fzf-tab-complete
-        return
-    fi
-
-    local buffer_before=$BUFFER
-    local cursor_before=$CURSOR
-    local suggestion=$POSTDISPLAY
-    zle _dotfiles_complete_without_list
-    if [[ "$BUFFER" == "$buffer_before" || "$buffer_before$suggestion" != "$BUFFER"* ]]; then
-        BUFFER=$buffer_before
-        CURSOR=$cursor_before
-        POSTDISPLAY=$suggestion
+    # zsh-autosuggestions only accepts a suggestion at the end of the line.
+    if [[ -n "$POSTDISPLAY" ]] && ((CURSOR == $#BUFFER)); then
         zle autosuggest-accept
         return
     fi
-    # zsh-autosuggestions does not wrap widgets that start with an underscore.
+
+    # zsh-autosuggestions does not wrap fzf-tab-complete until the second prompt.
     POSTDISPLAY=
+    zle fzf-tab-complete
     zle autosuggest-fetch
 }
 
@@ -165,7 +145,6 @@ function _load_tier2() {
         source <(fzf --zsh)
     fi
     # fzf --zsh binds Tab, so bind Tab after sourcing it.
-    zle -C _dotfiles_complete_without_list .complete-word _dotfiles_complete_without_list
     zle -N _dotfiles_tab_complete_or_accept
     bindkey -M emacs '^I' _dotfiles_tab_complete_or_accept
     bindkey -M viins '^I' _dotfiles_tab_complete_or_accept

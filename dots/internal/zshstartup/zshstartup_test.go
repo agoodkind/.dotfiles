@@ -199,21 +199,20 @@ print -r -- "zinit deferred loaders work with noglob"
 	}
 }
 
-func TestTabWidgetChoosesCompletionOrSuggestion(t *testing.T) {
+func TestTabWidgetPrefersSuggestion(t *testing.T) {
 	repoRoot := repositoryRoot(t)
 	scriptPath := filepath.Join(t.TempDir(), "tab-widget.zsh")
 	script := `
 function zle() {
     case $1 in
-        _dotfiles_complete_without_list) BUFFER=$FAKE_COMPLETION ;;
         autosuggest-accept) BUFFER+=$POSTDISPLAY; POSTDISPLAY= ;;
-        fzf-tab-complete) BUFFER=fzf-tab-complete ;;
+        fzf-tab-complete) BUFFER=$FAKE_COMPLETION ;;
     esac
 }
 
 source "$DOTDOTFILES/zshrc/core/plugins.zsh"
 BUFFER=$TYPED_LINE
-CURSOR=${#BUFFER}
+CURSOR=$((${#BUFFER} - CURSOR_OFFSET))
 POSTDISPLAY=$SUGGESTION
 _dotfiles_tab_complete_or_accept
 print -rn -- "$BUFFER"
@@ -223,11 +222,12 @@ print -rn -- "$BUFFER"
 	}
 
 	cases := []struct {
-		name       string
-		typedLine  string
-		suggestion string
-		completion string
-		expected   string
+		name         string
+		typedLine    string
+		cursorOffset string
+		suggestion   string
+		completion   string
+		expected     string
 	}{
 		{
 			name:       "completion diverges from suggestion",
@@ -241,19 +241,21 @@ print -rn -- "$BUFFER"
 			typedLine:  "git chec",
 			suggestion: "kout main",
 			completion: "git checkout ",
-			expected:   "git checkout ",
+			expected:   "git checkout main",
 		},
 		{
-			name:       "completion adds nothing",
-			typedLine:  "ssh ",
-			suggestion: "root@10.230.0.254",
-			completion: "ssh ",
-			expected:   "ssh root@10.230.0.254",
+			name:         "cursor before the end of the line",
+			typedLine:    "git chec",
+			cursorOffset: "4",
+			suggestion:   "kout main",
+			completion:   "git checkout chec",
+			expected:     "git checkout chec",
 		},
 		{
-			name:      "no suggestion",
-			typedLine: "ls con",
-			expected:  "fzf-tab-complete",
+			name:       "no suggestion",
+			typedLine:  "ls con",
+			completion: "ls config/",
+			expected:   "ls config/",
 		},
 	}
 
@@ -266,6 +268,7 @@ print -rn -- "$BUFFER"
 					os.Environ(),
 					"DOTDOTFILES="+repoRoot,
 					"TYPED_LINE="+testCase.typedLine,
+					"CURSOR_OFFSET="+testCase.cursorOffset,
 					"SUGGESTION="+testCase.suggestion,
 					"FAKE_COMPLETION="+testCase.completion,
 				)
