@@ -112,11 +112,6 @@ func SyncLogPath() string {
 	return filepath.Join(os.Getenv("HOME"), ".cache", "dotfiles", "sync.log")
 }
 
-// IsWorkLaptop reports whether the current machine is a work laptop based on the WORK_DIR_PATH env var.
-func IsWorkLaptop() bool {
-	return os.Getenv("WORK_DIR_PATH") != ""
-}
-
 // HasSudoAccess reports whether the current user can run sudo without a password prompt.
 func HasSudoAccess(ctx context.Context, logger *telemetry.Logger) bool {
 	if !runner.HasCommand("sudo") {

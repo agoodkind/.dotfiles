@@ -221,7 +221,7 @@ func execute(
 }
 
 func runSteps(options Options, dotfiles string, logger *telemetry.Logger, step syncStep) error {
-	if err := runLinkSteps(options, dotfiles, logger, step); err != nil {
+	if err := runLinkSteps(dotfiles, logger, step); err != nil {
 		return err
 	}
 
@@ -363,7 +363,7 @@ func acquireSyncLock(
 
 type syncStep = func(string, bool, func(context.Context) error) error
 
-func runLinkSteps(options Options, dotfiles string, logger *telemetry.Logger, step syncStep) error {
+func runLinkSteps(dotfiles string, logger *telemetry.Logger, step syncStep) error {
 	if err := step(
 		"Cleaning zinit completions",
 		false,
@@ -379,16 +379,6 @@ func runLinkSteps(options Options, dotfiles string, logger *telemetry.Logger, st
 		false,
 		func(ctx context.Context) error {
 			return workspace.LinkDotfiles(ctx, dotfiles, logger)
-		},
-	); err != nil {
-		return err
-	}
-
-	if err := step(
-		"Updating authorized keys",
-		false,
-		func(ctx context.Context) error {
-			return workspace.UpdateAuthorizedKeys(ctx, options.SkipNetwork, logger)
 		},
 	); err != nil {
 		return err
