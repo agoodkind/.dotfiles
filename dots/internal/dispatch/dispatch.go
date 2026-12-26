@@ -16,7 +16,6 @@ import (
 	"goodkind.io/.dotfiles/internal/catalog"
 	"goodkind.io/.dotfiles/internal/dispatch/pathcache"
 	"goodkind.io/.dotfiles/internal/dispatch/prefercache"
-	"goodkind.io/.dotfiles/internal/dispatch/sshkey"
 	"goodkind.io/.dotfiles/internal/dispatch/updater"
 	"goodkind.io/.dotfiles/internal/dispatch/zwc"
 	"goodkind.io/.dotfiles/internal/runner"
@@ -74,9 +73,6 @@ func buildWorkersFromConfig(
 		},
 		"zwc-recompile": func(ctx context.Context, dotfiles string) error {
 			return zwc.Recompile(ctx, dotfiles, logger)
-		},
-		"ssh-key-load-mac": func(ctx context.Context, _ string) error {
-			return sshkey.Load(ctx, logger)
 		},
 	}
 

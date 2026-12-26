@@ -48,7 +48,6 @@ Dispatch waits for all workers and reports their failures together.
 | `prefer-cache-rebuild`  | Rebuild prefer-alias cache if stale         |
 | `path-cache-rebuild`    | Rebuild path_helper cache (macOS)           |
 | `zwc-recompile`         | Recompile .zwc files for stale .zsh files   |
-| `ssh-key-load-mac`      | Load ed25519 key into macOS keychain        |
 
 ## Updater
 

@@ -5,7 +5,6 @@ workers = [
     { name = "prefer-cache-rebuild", enabled = true },
     { name = "path-cache-rebuild", enabled = true },
     { name = "zwc-recompile", enabled = true },
-    { name = "ssh-key-load-mac", enabled = true },
 ]
 status_dir = "${XDG_CACHE_HOME}/dotfiles/dispatch.lock"
 lock_file = "${XDG_CACHE_HOME}/dotfiles/dispatch.flock"
