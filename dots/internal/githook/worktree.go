@@ -32,7 +32,7 @@ const (
 
 var (
 	defaultScratchRoots = []string{
-		"/Volumes/External Storage/tmp",
+		"/Volumes/ExternalStorage/tmp",
 		"/Volumes/Storage/tmp",
 	}
 	fixedTemporaryRoots = []string{"/tmp", "/private/tmp"}

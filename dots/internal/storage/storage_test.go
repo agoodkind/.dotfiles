@@ -29,7 +29,7 @@ link_path = "${XDG_CACHE_HOME}/build-root"
 watch_paths = ["/Volumes"]
 subdirs = ["cargo"]
 candidates = [
-    { volume = "/Volumes/External Storage", root = "/Volumes/External Storage/Caches" },
+    { volume = "/Volumes/ExternalStorage", root = "/Volumes/ExternalStorage/Caches" },
 ]
 `
 	cfgPath := filepath.Join(configDir, "storage.toml")
