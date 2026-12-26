@@ -15,10 +15,7 @@ lib/motd/*.local
 mypy_cache/
 .idea/
 
-# Machine-local deny patterns - intentionally not committed (may contain work-specific terms)
-.githooks/deny-patterns.local
-
-# Machine-local email identity overrides (may contain work-specific paths)
+# Machine-local email identity overrides
 git-global-hooks/email-rules.local
 
 # Agent corpus source of truth lives in corpus/. The fan-out is rendered only

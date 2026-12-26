@@ -139,12 +139,8 @@ rewrite `$HOME`.
 The same layout check tells the git hooks step where the shared git directory
 is. A worktree's `.git` is a file rather than a directory.
 
-## Work vs. Personal Separation
+## Machine-local configuration
 
-- `WORK_DIR_PATH` env var (set in `~/.overrides.local`) signals a work laptop.
-- Work laptops skip authorized_keys updates.
-- `.githooks/pre-commit` blocks committing proprietary patterns. Override
-patterns live in `.githooks/deny-patterns.local` (gitignored).
 - `.zshrc.local` and `~/.overrides.local` hold machine-specific config
 (both gitignored).
 
@@ -232,7 +228,7 @@ does not fully replicate a login session.
 
 1. **Performance**: Keep `.zshrc` load under 20ms. Profile with `zsh_perf`
   after changes. Use `_async` for anything that can wait.
-2. **No secrets**: Never commit keys, tokens, or work-specific paths.
+2. **No secrets**: Never commit keys or tokens.
   Use `~/.overrides.local` or env vars.
 3. **Test on both platforms** after changing `.zshenv` or Go sync/dispatch logic.
   Use platform guards for macOS/Linux-specific code.

@@ -9,9 +9,6 @@ useDefault = true
 [allowlist]
   description = "Files that intentionally contain patterns that look like secrets"
   paths = [
-    # The deny-patterns files contain regex literals that would trip secret scanners.
-    '''.githooks/deny-patterns''',
-    '''.githooks/deny-patterns.local.example''',
     # gitleaks config itself may reference pattern strings.
     '''.gitleaks.toml''',
   ]
