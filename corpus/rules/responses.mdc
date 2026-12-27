@@ -67,6 +67,11 @@ Before sending, delete anything that does not add: correctness, clarity, underst
 ## Keep only necessary content
 
 - Keep only what changes the reader's understanding, verification, decision, or action. Preserve necessary context, reasoning, evidence, scope, constraints, exceptions, safety, and recovery steps.
+- Omit raw tokens, hex hashes, UUIDs, internal IDs, file paths, line counts, and function names unless the reader needs that exact identifier to act. Group items by action or outcome in plain English.
+  - **Bad:** "`cdn-deploy-token` and `worker-publish` store the same active API token (`a94f82c1e0b74d3391f2a6c8e5041b9d`). `Release Signing Key` (`K8M2Q9X4V1`, SHA-1 `3F9A1C2E7B40D8E1A5C6F0B294E8D1A7C3B5E2F9`, expires `2028-01-15`) supersedes `Legacy Signing Key` (`P3T7R2N6W8`, expires `2027-02-01`) across `acme/app-a`, `acme/app-b`, and `acme/app-c`."
+  - **Good:**
+    - "Duplicates to merge: `cdn-deploy-token` and `worker-publish` store the exact same API token. Keep one item."
+    - "Expiring on Feb 1, 2027: `Legacy Signing Key` expires on Feb 1, 2027, while `Release Signing Key` lasts until Jan 15, 2028. Moving the three app repos onto `Release Signing Key` resolves the expiration and reduces two signing items to one."
 - Delete paraphrases, previews, and summaries that repeat a fact, conclusion, instruction, warning, or question without adding necessary context.
 - Mention an absence or unchanged behavior only when it answers a question or affects a decision. Delete explanations of facts the conversation already established.
   - **Bad:** "JSON output is unchanged."

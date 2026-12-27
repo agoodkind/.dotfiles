@@ -123,6 +123,26 @@ Read each opening sentence under `Problem` or `New feature` on its own. It must 
 
 Follow Apple Human Interface Guidelines for clear, accessible language. Use familiar terms and active verbs, keep related ideas together, and cut repetition. Avoid starting sentences with a definite article followed by a component or artifact name. Rewrite whole sentences to preserve natural grammar.
 
+Whenever a PR depends on a specialized kernel, protocol, infrastructure, or domain concept, explain it in plain English before relying on it: define what the term is, state the underlying constraint or conflict, and connect it directly to the affected system. Do not list file paths, line counts, function names, commit hashes, or raw tokens in a PR description; reviewers already have the diff for those details.
+
+**Bad:**
+
+> ### Changes
+> - `pkg/net/tc_linux.go` (+54/-6): updates `ensureHook()` to call `netlink.QdiscDel(q)` when `q.Type() == "ingress"` before calling `netlink.QdiscAdd(&netlink.Clsact{QdiscAttrs: attrs})` on `HANDLE_CLSACT` (`0xffff0000`).
+> - `pkg/net/tc_linux_test.go` (+118/-0): adds `TestEnsureHookReplacesIngress` and `TestEnsureHookHandlesEEXIST`.
+
+**Good:**
+
+> Title: Replace conflicting `ingress` hooks with `clsact` before attaching packet filters
+>
+> ### Problem
+>
+> Linux network ports allow only one traffic-control hook in the `ingress`/`clsact` slot: the older `ingress` hook inspects incoming packets only, while `clsact` supports both incoming and outgoing packet programs. On the gateway, the switch attaches `ingress` for hardware offload, so Linux rejects `clsact` with a file-exists error when the daemon tries to attach its outgoing translation program.
+>
+> ### Changes
+>
+> This PR removes any conflicting `ingress` hook and installs `clsact` before attaching the outgoing translation program, allowing both incoming hardware offload and outgoing packet translation to run on the same port.
+
 Explain system behavior and leave line-by-line implementation details in code review. When a tradeoff matters, explain which requirement led to it and how it affects users or operators. Include relevant decisions about retiring a system, changing an authoritative data source, or adopting a new API contract. Add `Impact` or `Demo` only when it contributes distinct information.
 
 ### Separate instructions from behavior
