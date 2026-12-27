@@ -24,8 +24,13 @@ test. Use direct verification when a new test is unnecessary.
 
 Identify writing-plans as the active skill at the start.
 
-Save plans under `docs/superpowers/plans/YYYY-MM-DD-<feature-name>.md`.
-Follow the user's preferred location when the user supplies one.
+Do not commit plans to the repository unless the user asks to commit them.
+When the harness provides a native planning tool or plan mode, write and
+present the plan through that tool. When the workflow needs a file, such as
+for subagent handoff or when the harness lacks a native planning tool, write
+the plan to an ephemeral file in the session temporary directory or the
+harness's local state directory. Follow the user's preferred location when the
+user supplies one.
 
 ## Check the Scope
 
@@ -42,8 +47,9 @@ tracker or project remains unclear.
 
 After plan approval, create one issue for each workstream. Search for an
 existing issue with matching scope first and reuse it when available. Include
-the outcome, scope, acceptance criteria, dependencies, and a link to the plan
-in each issue. Use the tracker through its available integration or CLI.
+the outcome, scope, acceptance criteria, and dependencies in each issue. Add
+a link to the plan only when the plan has a shared URL or a committed path.
+Use the tracker through its available integration or CLI.
 
 Record each issue's identifier and URL in the plan. Map the issue to its
 workstream, implementation tasks, and related pull requests or stack layers.
@@ -236,9 +242,10 @@ the same plan.
 
 <!-- Source: https://github.com/obra/superpowers/blob/2ce8aa15d05bd57213e6f746f953aafb7ded7a8b/skills/writing-plans/SKILL.md#execution-handoff -->
 
-After saving and self-reviewing the plan, explain its design, task scope, and
-material decisions in chat. Include the information needed for approval in
-the conversation and provide the saved plan as an optional reference.
+After writing and self-reviewing the plan, present its design, task scope,
+and material decisions in the harness's native planning tool or in chat.
+Include the information needed for approval and provide any ephemeral plan
+file as an optional reference.
 If the user has already explicitly supplied an execution method, ask
 the user to review the plan and confirm it captures the intended result; wait for that
 review before implementation, then use the preserved method. Otherwise, ask

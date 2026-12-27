@@ -155,10 +155,11 @@ Include the following information:
 For a small change, cover each point in one or two lines and discuss the short
 design in chat. The small change does not require a builder check.
 
-For a software repository, save and commit the design under
-`docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md`. Ask for a location
-outside a software repository. Follow the user's preferred location when
-the user supplies one.
+Do not commit the design document to the repository unless the user asks to
+commit it. When the harness provides a native planning tool, store the design
+there. Otherwise write the design to an ephemeral file in the session
+temporary directory or the harness's local state directory. Follow the user's
+preferred location when the user supplies one.
 
 For a project, dispatch a fresh subagent with [builder-check-prompt.md](builder-check-prompt.md)
 to check whether the document supplies enough information to plan the work.
