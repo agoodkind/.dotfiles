@@ -172,11 +172,25 @@ Use descriptive labels such as `Design`, `Source`, `Reference`, `Stacked on`, `D
 Choose a visual when it helps reviewers answer a specific question and place it beside a sentence that explains what to look for. Introduce each visual with a natural sentence ending in a colon. Avoid extra headings or bold captions when surrounding prose already provides context.
 
 - Use Mermaid for dependencies, decisions, or sequences of operations.
-- Use before-and-after tables for changes in behavior, configuration, or measurements. Keep inputs consistent across comparisons.
+- Use before-and-after tables for changes in behavior, configuration, or measurements. Keep inputs consistent across comparisons, and put concrete material values, outputs, commands, or measurements in cells rather than prose sentences unless prose itself is the subject of the change.
 - Show representative payloads, configuration diffs, or terminal output when reviewers need to inspect exact values.
 - Use screenshots or recordings for visible changes. Follow Step 7 for attachments and include relevant behavior, environment, and descriptive alt text.
 
-Present independent effects in a short list. Keep essential instructions visible and use collapsible sections for lengthy supporting output. Omit visuals that repeat nearby prose, duplicate another visual, or list files and symbols reviewers can inspect in a diff.
+Keep the surrounding PR description concise and scannable so reviewers can grasp the problem and change in one pass. Present independent effects in a short list. Keep essential instructions visible and use collapsible sections for lengthy supporting output. Omit visuals that repeat nearby prose, duplicate another visual, or list files and symbols reviewers can inspect in a diff.
+
+**Bad (prose sentences repeating nearby text):**
+
+| Scenario | Before | After |
+| --- | --- | --- |
+| Probe traffic during load test | The probe shares addresses with load traffic and shrinks the cached MTU, causing local send errors. | The probe uses separate addresses so load traffic continues running without send errors. |
+| Second pass address rotation | The port keeps the previous rotated hardware address, so the second pass does not refresh the table. | The runner switches to a new hardware address on each pass so both passes refresh the table. |
+
+**Good (concrete material values):**
+
+| Test | Setting | Before | After |
+| --- | --- | --- | --- |
+| `pmtu-probe` | Probe IPv6 addresses | `2001:db8:1::2` / `2001:db8:2::2` (shared with UDP) | `2001:db8:1::3` / `2001:db8:2::3` (dedicated) |
+| `mac-rotate` | Rotated port MAC (pass 1 / pass 2) | `00:00:5e:00:53:22` / `00:00:5e:00:53:22` | `00:00:5e:00:53:22` / `00:00:5e:00:53:23` |
 
 ## Examples
 
