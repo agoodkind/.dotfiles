@@ -19,6 +19,10 @@ const (
 	modeFiles         = "files"
 	hoursPerDay       = 24
 	minBucketDepthOne = 1
+
+	// cacheProtectionWindow keeps recently modified cache entries, even when
+	// their total size exceeds the cap, because a build may still use them.
+	cacheProtectionWindow = 6 * time.Hour
 )
 
 var errUnsupportedCacheMode = errors.New("unsupported cache cap mode")
@@ -42,6 +46,8 @@ type cacheEntry struct {
 //
 // Clean evaluates each mounted temporary root against max_age_days relative to
 // now, then trims the oldest entries in each cache directory exceeding max_gb.
+// Clean keeps cache entries modified within cacheProtectionWindow of now, even
+// when the cache directory still exceeds max_gb.
 //
 // Example:
 //
@@ -62,6 +68,8 @@ func Clean(ctx context.Context, cfg Config, now time.Time) (CleanReport, error) 
 		}
 	}
 
+	protectedSince := now.Add(-cacheProtectionWindow)
+
 	for _, cacheRoot := range cfg.CacheCaps.Roots {
 		info, err := os.Stat(cacheRoot)
 		if err != nil || !info.IsDir() {
@@ -69,7 +77,12 @@ func Clean(ctx context.Context, cfg Config, now time.Time) (CleanReport, error) 
 		}
 
 		for _, rule := range cfg.CacheCaps.Rules {
-			trimmed, freed, err := enforceCacheRule(ctx, filepath.Join(cacheRoot, rule.Name), rule)
+			trimmed, freed, err := enforceCacheRule(
+				ctx,
+				filepath.Join(cacheRoot, rule.Name),
+				rule,
+				protectedSince,
+			)
 			if err != nil {
 				return report, err
 			}
@@ -185,6 +198,7 @@ func enforceCacheRule(
 	ctx context.Context,
 	cacheDir string,
 	rule CacheCapRule,
+	protectedSince time.Time,
 ) (int, int64, error) {
 	info, err := os.Stat(cacheDir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -237,7 +251,7 @@ func enforceCacheRule(
 		},
 	)
 
-	trimmed, freed := trimOldestEntries(ctx, entries, totalBytes, limitBytes)
+	trimmed, freed := trimOldestEntries(ctx, entries, totalBytes, limitBytes, protectedSince)
 	if rule.Mode == modeSubdirs && rule.BucketDepth > minBucketDepthOne {
 		removeEmptyDirectChildren(ctx, cacheDir)
 	}
@@ -287,15 +301,17 @@ func collectEntriesAtDepth(ctx context.Context, root string, depth int) ([]cache
 		}
 
 		size := info.Size()
+		modTime := info.ModTime()
+
 		if info.IsDir() {
-			size = measureDirBytes(path)
+			size, modTime = measureDir(path, modTime)
 		}
 
 		entries = append(
 			entries,
 			cacheEntry{
 				path:    path,
-				modTime: info.ModTime(),
+				modTime: modTime,
 				size:    size,
 				isDir:   info.IsDir(),
 			},
@@ -377,22 +393,35 @@ func collectAllFiles(ctx context.Context, root string) ([]cacheEntry, error) {
 	return entries, nil
 }
 
-func measureDirBytes(dirPath string) int64 {
+// measureDir returns the total file size under dirPath and the newest
+// modification time among dirModTime and everything under dirPath. The
+// modification time of dirPath does not change when a nested file changes.
+func measureDir(dirPath string, dirModTime time.Time) (int64, time.Time) {
 	var total int64
+
+	newest := dirModTime
 	_ = filepath.WalkDir(
 		dirPath,
 		func(_ string, entry fs.DirEntry, walkErr error) error {
+			var info fs.FileInfo
+
+			if walkErr == nil {
+				info, walkErr = entry.Info()
+			}
+
 			if walkErr == nil && !entry.IsDir() {
-				if info, infoErr := entry.Info(); infoErr == nil {
-					total += info.Size()
-				}
+				total += info.Size()
+			}
+
+			if walkErr == nil && info.ModTime().After(newest) {
+				newest = info.ModTime()
 			}
 
 			return nil
 		},
 	)
 
-	return total
+	return total, newest
 }
 
 func trimOldestEntries(
@@ -400,12 +429,13 @@ func trimOldestEntries(
 	entries []cacheEntry,
 	totalBytes int64,
 	limitBytes int64,
+	protectedSince time.Time,
 ) (int, int64) {
 	trimmed := 0
 	var freed int64
 
 	for _, entry := range entries {
-		if totalBytes <= limitBytes {
+		if totalBytes <= limitBytes || !entry.modTime.Before(protectedSince) {
 			break
 		}
 

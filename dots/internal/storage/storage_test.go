@@ -166,6 +166,64 @@ func TestCleanPrunesOldTempAndEnforcesCacheCaps(t *testing.T) {
 	}
 }
 
+func TestCleanKeepsRecentlyModifiedCachesOverCap(t *testing.T) {
+	now := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
+	staleTime := now.Add(-7 * time.Hour)
+	recentTime := now.Add(-5 * time.Hour)
+	cacheRoot := t.TempDir()
+
+	activeBucket := filepath.Join(cacheRoot, "cargo", "aa", "active")
+	staleBucket := filepath.Join(cacheRoot, "cargo", "bb", "stale")
+	activeFile := filepath.Join(activeBucket, "debug", "active.rlib")
+	staleFile := filepath.Join(staleBucket, "debug", "stale.rlib")
+	recentObject := filepath.Join(cacheRoot, "go-build", "00", "recent")
+	staleObject := filepath.Join(cacheRoot, "go-build", "00", "stale")
+
+	writeSparseFile(t, activeFile, 2*bytesPerGigabyte, recentTime)
+	writeSparseFile(t, recentObject, 2*bytesPerGigabyte, recentTime)
+	writeSparseFile(t, staleFile, 2*bytesPerGigabyte, staleTime)
+	writeSparseFile(t, staleObject, 2*bytesPerGigabyte, staleTime)
+
+	// Every directory looks stale, so only the nested file marks the active
+	// bucket as recent.
+	for _, dir := range []string{
+		filepath.Dir(activeFile),
+		activeBucket,
+		filepath.Dir(staleFile),
+		staleBucket,
+	} {
+		if err := os.Chtimes(dir, staleTime, staleTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cfg := Config{
+		CacheCaps: CacheCapsConfig{
+			Roots: []string{cacheRoot},
+			Rules: []CacheCapRule{
+				{Name: "cargo", MaxGB: 1, Mode: modeSubdirs, BucketDepth: 2},
+				{Name: "go-build", MaxGB: 1, Mode: modeFiles, BucketDepth: 1},
+			},
+		},
+	}
+
+	if _, err := Clean(context.Background(), cfg, now); err != nil {
+		t.Fatalf("Clean() error = %v", err)
+	}
+
+	for _, path := range []string{activeFile, recentObject} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("expected recently modified %s to remain: %v", path, err)
+		}
+	}
+
+	for _, path := range []string{staleBucket, staleObject} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("expected stale %s to be deleted, stat err = %v", path, err)
+		}
+	}
+}
+
 func TestRenderUnitsIncludeConfiguredScheduleAndWatchPaths(t *testing.T) {
 	schedule := ScheduleConfig{CleanHour: 3, CleanMinute: 15}
 	plist, err := RenderLaunchdCleanPlist("/home/u/.local/bin/dots", "/home/u/Logs", schedule)
@@ -195,6 +253,20 @@ func TestRenderUnitsIncludeConfiguredScheduleAndWatchPaths(t *testing.T) {
 	if !strings.Contains(pathUnit, "PathChanged=/Volumes") ||
 		!strings.Contains(pathUnit, "PathChanged=/mnt") {
 		t.Fatalf("unexpected systemd path unit:\n%s", pathUnit)
+	}
+}
+
+// writeSparseFile sets a large file size without writing that much data.
+func writeSparseFile(t *testing.T, path string, size int64, modTime time.Time) {
+	t.Helper()
+	writeSizedFile(t, path, 0, modTime)
+
+	if err := os.Truncate(path, size); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Chtimes(path, modTime, modTime); err != nil {
+		t.Fatal(err)
 	}
 }
 
