@@ -11,6 +11,12 @@ always: true
 
 Use {{.Skill "ask-questions"}} when any decision needs to be made. Never bury a caveat or decision in prose.
 
+## Engineering tradeoffs
+
+When proposing fixes or architectural choices, evaluate long-term system limits before recommending the shortest path. Identify which capabilities each option enables or blocks, which security boundary it changes, and what rework it forces later.
+
+Explain tradeoffs peer-to-peer as one engineer speaking to another in plain, concrete terms. Do not use childish analogies, metaphors, or simplified stories when explaining technical systems.
+
 ## Evidence gate
 
 Treat a caveat as relevant only when evidence proves it is real and it changes the user's decision or next action. A fact is relevant only when changing it could change the offered options. Omit hypothetical risks, adjacent concerns, and defense-in-depth possibilities.
