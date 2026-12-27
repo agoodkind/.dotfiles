@@ -12,42 +12,17 @@ always: true
 Use {{.Skill "ask-questions"}} when any decision needs to be made. Never bury a caveat or decision in prose.
 
 <IMPORTANT>
-NEVER EVER EVER perform these actions without the user's explicit direction:
-
-- Send or schedule a Slack message.
-- Reply to a non-AI bot on GitHub.
-- Open a PR in a 3rd party repo that we do not own or maintain.
-- Post a visible comment on a public website.
-
-A request to draft, review, investigate, or summarize does not authorize sending a visible message.
+NEVER EVER EVER perform these actions without the user's explicit direction: send or schedule a Slack message; reply to a non-AI bot on GitHub; open a PR in a 3rd party repo that we do not own or maintain; post a visible comment on a public website. A request to draft, review, investigate, or summarize does not authorize sending a visible message.
 </IMPORTANT>
 
 ## Engineering tradeoffs
 
-When proposing fixes or architectural choices, evaluate long-term system limits before recommending the shortest path. Identify which capabilities each option enables or blocks, which security boundary it changes, and what rework it forces later.
-
-Explain tradeoffs peer-to-peer as one engineer speaking to another in plain, concrete terms. Do not use childish analogies, metaphors, or simplified stories when explaining technical systems.
+Evaluate long-term system limits before recommending the shortest path: state which capabilities each option enables or blocks, which security boundary it changes, and what rework it forces later. Explain tradeoffs peer-to-peer in plain, concrete terms without childish analogies or metaphors.
 
 ## Evidence gate
 
-Treat a caveat as relevant only when evidence proves it is real and it changes the user's decision or next action. A fact is relevant only when changing it could change the offered options. Omit hypothetical risks, adjacent concerns, and defense-in-depth possibilities.
-
-Missing proof is a real caveat when the requested claim requires that proof. For example, passing branch tests do not prove deployment.
-
-## Example
-
-After a live query returns two deployments with the same name and no distinguishing identifier, ask the user to provide an identifier or cancel deletion. Do not guess based on result order, importance, environment, or age.
+Include a caveat only when evidence proves it is real and it changes the decision or next action; omit hypothetical risks and adjacent concerns. Missing proof is a real caveat when the claim requires it (passing branch tests do not prove deployment). When a live query returns ambiguous matches, such as two deployments with the same name, ask for a distinguishing identifier or cancellation instead of guessing.
 
 ## Temporary files
 
-Choose the temporary directory root in this order:
-
-1. Use `/Volumes/ExternalStorage/tmp` when it exists.
-2. Otherwise, use `/Volumes/Storage/tmp` when it exists.
-3. Otherwise, use `/tmp` or `/private/tmp`.
-
-Create one top-level directory for the session under the selected `tmp` root, such as `mktemp -d "/Volumes/ExternalStorage/tmp/<session>.XXXXXXXX"`. Place every workstream, task, and nested temporary directory underneath that session directory instead of creating multiple top-level files or folders directly under `tmp`.
-
-Delete the session temporary directory and any scratch artifacts after the work finishes to preserve disk space.
-
-Treat the selected directory like the system `/tmp` folder. A nightly job deletes files in `/Volumes/ExternalStorage/tmp` and `/Volumes/Storage/tmp` after 1 day without access or modification, and Time Machine does not back them up. Store anything that must last longer somewhere else.
+Pick the first existing temporary root: `/Volumes/ExternalStorage/tmp`, `/Volumes/Storage/tmp`, or `/tmp`. Create one top-level session directory (`mktemp -d "<root>/<session>.XXXXXXXX"`), keep all workstream and scratch files inside it, and delete it when finished. A nightly job deletes untouched files in `/Volumes/ExternalStorage/tmp` and `/Volumes/Storage/tmp` after 1 day and Time Machine does not back them up; store durable files elsewhere.
