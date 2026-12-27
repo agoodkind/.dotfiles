@@ -14,7 +14,6 @@ YOU MUST APPLY these rules to ALL forms of prose, including ANYTHING that uses n
 - When describing a subject, use the name established by its documentation, API, or code. Do not replace the name with a synonym, nickname, or shorthand.
 - Prefer to write using Basic English words, and use the most commonly understood word when the Basic English word sounds strange.
 - Give each sentence a clear subject and verb. Start a new sentence or paragraph for the next idea.
-- Express absence or nonoccurrence with a negative verb phrase before the object. Do not use an affirmative verb followed by “no,” “none,” “nothing,” or “nobody” to negate the object. Rewrite with ordinary forms such as “does not,” “did not,” or “cannot.” Check every sentence for this pattern before sending.
 - Avoid using unnecessary contractions.
 - Avoid using idioms that do not add clarity to the sentence.
 - Do not use a phrase that does not mean what its words say.
@@ -29,9 +28,6 @@ Examples:
 
 - **Bad:** "The migration is executed by the worker after the checkpoint is written."
 - **Good:** "<Xyz> worker saves a checkpoint before running the migration so it can resume after a failure."
-
-- **Bad:** "The query returned no results."
-- **Good:** "<Xyz> query did not return any matching records."
 
 - **Bad:** "The system performs cache harmonization to maintain data freshness."
 - **Good:** "<Xyz> service updates cached records when the database changes."
@@ -391,12 +387,6 @@ When a cleanup interval changes from one minute to two minutes:
 - **Good:**
 
   > <Xyz> cleanup worker deletes expired database records every two minutes.
-
-- State the required action directly instead of starting with “The + artifact” and explaining its purpose or status.
-  - **Bad:** “The tag preserves that evidence in the commit history.”
-  - **Good:** “Link to the reproduction results.”
-  - **Bad:** “The proposed correction still needs build and hardware tests.”
-  - **Good:** “Build the patched kernel and test it on hardware.”
 
 ## Write for the reader’s visible context
 
