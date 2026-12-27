@@ -230,6 +230,95 @@ func TestFailedBuildUsesSavedProgramOnlyForGitHooks(t *testing.T) {
 	}
 }
 
+// TestCurrentProgramRunsWithoutGo checks that a command starts Go only after a
+// change in the dots folder.
+func TestCurrentProgramRunsWithoutGo(t *testing.T) {
+	testdata, err := filepath.Abs("testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	root := newFakeDotfilesRoot(t, "module example.com/test\n\ngo 1.27.5\n")
+	source := filepath.Join(root, "dots", "main.go")
+	binaryDir := t.TempDir()
+	recorded := filepath.Join(t.TempDir(), "commands")
+
+	writeSource := func(content string) {
+		t.Helper()
+
+		if err := os.WriteFile(source, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// run returns the Go commands that one Git hook started.
+	run := func() string {
+		t.Helper()
+
+		if err := os.WriteFile(recorded, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		output := runBootstrapFunc(
+			t,
+			[]string{
+				"DOTDOTFILES=" + root,
+				"GO_BINARY=" + filepath.Join(testdata, "recording-go.sh"),
+				"RECORDED_GO_COMMANDS=" + recorded,
+				"SAVED_DOTS_PROGRAM=" + filepath.Join(testdata, "saved-dots.sh"),
+				"SAVED_DOTS_STATUS=0",
+				"DOTS_BINARY_DIR=" + binaryDir,
+				"DOTS_BINARY=" + filepath.Join(binaryDir, "dots"),
+				"DOTS_BUILD_HASH_FILE=" + filepath.Join(binaryDir, "hash"),
+				"DOTS_BUILD_LOCK_FILE=" + filepath.Join(binaryDir, "lock"),
+				"DOTS_CHECKED_FILE=" + filepath.Join(binaryDir, "checked"),
+			},
+			"run_dots_go_command",
+			"git-hook",
+			"prepared",
+		)
+		if !strings.Contains(output, "saved dots: git-hook prepared") {
+			t.Fatalf("the hook did not run dots:\n%s", output)
+		}
+
+		commands, err := os.ReadFile(recorded)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return string(commands)
+	}
+
+	writeSource("first")
+
+	if commands := run(); !strings.Contains(commands, "build") {
+		t.Fatalf("the first run did not build: %q", commands)
+	}
+
+	// This run compares every file, and records the result.
+	run()
+
+	if commands := run(); commands != "" {
+		t.Fatalf("a run without a change started Go: %q", commands)
+	}
+
+	// The new content has the old size and the old modification time.
+	info, err := os.Stat(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeSource("other")
+
+	if err := os.Chtimes(source, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+
+	if commands := run(); !strings.Contains(commands, "build") {
+		t.Fatalf("a changed source did not build: %q", commands)
+	}
+}
+
 func buildLargePrettyGoDevJSON(firstVersion string, secondVersion string, repeatFiles int) string {
 	var builder strings.Builder
 	builder.WriteString("[\n {\n  \"version\": \"")

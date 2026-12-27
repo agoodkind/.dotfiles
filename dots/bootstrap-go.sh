@@ -22,6 +22,9 @@ DOTS_BUILD_LOCK_FILE="${DOTS_BUILD_LOCK_FILE:-$DOTS_BINARY_DIR/.dots.build.lock}
 # from. Staleness compares against this instead of file mtimes, so git checkouts
 # and syncs that touch mtimes without changing content do not force a rebuild.
 DOTS_BUILD_HASH_FILE="${DOTS_BUILD_HASH_FILE:-$DOTS_BINARY_DIR/.dots.build.hash}"
+# Records the last check that found the cached binary current. The file has the
+# path of the dotfiles folder, and its modification time is the start of the check.
+DOTS_CHECKED_FILE="${DOTS_CHECKED_FILE:-$DOTS_BINARY_DIR/.dots.checked}"
 # Bound the wait for the build lock so a wedged build cannot pile up one blocked
 # login shell per connection (set to 0 to wait indefinitely, the legacy behavior).
 DOTS_BUILD_LOCK_WAIT_SECONDS="${DOTS_BUILD_LOCK_WAIT_SECONDS:-120}"
@@ -292,17 +295,48 @@ dots_go_toolchain() {
     echo "auto"
 }
 
+# dots_unchanged_since_check returns 0 when the dots folder and the build hash did
+# not change since the last check that found the cached binary current. A Git hook
+# runs it for every branch update, and it starts only find. It compares the change
+# time, because a program can restore an old modification time.
+dots_unchanged_since_check() {
+    local checked_root changed_files
+
+    if [ ! -x "$DOTS_BINARY" ] || [ ! -f "$DOTS_CHECKED_FILE" ] || [ ! -f "$DOTS_BUILD_HASH_FILE" ]; then
+        return 1
+    fi
+    if ! IFS= read -r checked_root <"$DOTS_CHECKED_FILE" || [ "$checked_root" != "$DOTDOTFILES" ]; then
+        return 1
+    fi
+
+    # The build writes .make and dist, and does not read them.
+    changed_files="$(
+        find "$DOTDOTFILES/dots" "$DOTS_BUILD_HASH_FILE" \
+            \( -name .make -o -path "$DOTDOTFILES/dots/dist" \) -prune \
+            -o -cnewer "$DOTS_CHECKED_FILE" -print
+    )" && [ -z "$changed_files" ]
+}
+
 dots_binary_stale() {
     if [ ! -x "$DOTS_BINARY" ]; then
         return 0
     fi
 
+    # Write the record before the check. A file that changes during the check then
+    # has a later change time than the record. The record is optional, because the
+    # next check can read every file again.
+    local pending_file="$DOTS_CHECKED_FILE.$$"
+    printf '%s\n' "$DOTDOTFILES" 2>/dev/null >"$pending_file" || true
+
     local current_hash
     current_hash="$(dots_build_input_hash)"
+    if [ -n "$current_hash" ] && [ -f "$DOTS_BUILD_HASH_FILE" ] &&
+        [ "$current_hash" = "$(cat "$DOTS_BUILD_HASH_FILE")" ]; then
+        mv -f "$pending_file" "$DOTS_CHECKED_FILE" 2>/dev/null || true
+        return 1
+    fi
+    rm -f "$pending_file"
     if [ -n "$current_hash" ]; then
-        if [ -f "$DOTS_BUILD_HASH_FILE" ] && [ "$current_hash" = "$(cat "$DOTS_BUILD_HASH_FILE")" ]; then
-            return 1
-        fi
         return 0
     fi
 
@@ -599,13 +633,13 @@ recover_dots_dispatch() {
 run_dots_go_command() {
     local command="$1"
     shift
-    if ! bootstrap_go; then
-        return 1
-    fi
-
-    if [ -x "$DOTS_BINARY" ] && ! dots_binary_stale; then
+    if dots_unchanged_since_check; then
         "$DOTS_BINARY" "$command" "$@"
         return $?
+    fi
+
+    if ! bootstrap_go; then
+        return 1
     fi
 
     local build_status
