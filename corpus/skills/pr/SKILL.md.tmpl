@@ -217,7 +217,7 @@ gh pr edit --title '<title>'
 gh pr edit --body-file path/to/pr-body.md
 ```
 
-If additional work continues after creating a pull request (such as opening more stacked PRs or waiting on checks), post the PR URL immediately in a short user-visible update before continuing. When creating or updating this PR is the final action of the turn, deliver the URL in Step 9.
+Immediately after creating a pull request, post its URL in a user-visible message before continuing with other work. Include the full PR URL beside every mention of that PR in chat.
 
 If an upload fails, follow the attachment recovery instructions below. Report other creation or update errors and stop.
 
@@ -272,22 +272,13 @@ gh pr view --json title,body,url,state,files,headRefOid
 gh pr diff
 ```
 
-Check each claim in the review message against the changes reviewers can inspect in this PR. Exclude local reports, temporary files, and work from other PRs unless this PR includes them.
+Check each claim in the PR description against the changes reviewers can inspect in this PR. Exclude local reports, temporary files, and work from other PRs unless this PR includes them.
 
 ## Step 9: Return The Final Output
 
-After verifying the published PR, format the final response as follows without operational preamble, status narration, separate PR URL blocks, code fences around the blockquote, or extra headings:
+Include the full PR URL beside every mention of the PR.
 
-- If the complete PR title and description have not been shown in chat yet, output the published title and body from `gh pr view` in a single Markdown blockquote (`>`), followed by a blank line and the Slack review message.
-- If the draft blockquote was already shown in chat during Step 6, output only the Slack review message.
+- If the complete PR title and description have not been shown in chat yet, output the published title and body from `gh pr view` in a single Markdown blockquote (`>`), followed by a blank line and the PR URL.
+- If the draft blockquote was already shown in chat during Step 6, output the PR URL.
 
-The Slack message is a human one-liner for the code review channel and must be a single sentence, starting with a capital letter and ending with the PR URL.
-Use single backticks around unlinked symbols and code-like terms.
-Do not narrate the user's conversation or changes made between the start and end of the task.
-The Slack message should state the changes in the entire PR compared with the default branch, not only the changes in the previous commit.
-
-For example, suppose an agent generates a local report of failed orders and opens a PR that only corrects recovery instructions in an order failure alert.
-
-```text
-Correct recovery instructions in order failure alerts https://github.com/example-org/example-repo/pull/123
-```
+Do not wrap the blockquote in a code fence or add operational preamble or status narration.
