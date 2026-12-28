@@ -323,7 +323,7 @@ func isolateNativeHookGit(t *testing.T) (string, string) {
 	t.Setenv(
 		"PATH",
 		strings.Join(
-			[]string{filepath.Dir(gitBinary), filepath.Dir(goBinary), "/usr/bin", "/bin"},
+			[]string{filepath.Dir(goBinary), filepath.Dir(gitBinary), "/usr/bin", "/bin"},
 			string(os.PathListSeparator),
 		),
 	)
