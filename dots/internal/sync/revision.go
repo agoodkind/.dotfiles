@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/go-git/go-git/v5"
-
 	"goodkind.io/.dotfiles/internal/runner"
 	"goodkind.io/.dotfiles/internal/sync/repository"
 	"goodkind.io/.dotfiles/internal/telemetry"
@@ -161,7 +159,7 @@ func restartSync(
 }
 
 func verifyRevision(ctx context.Context, dotfiles, revision string) error {
-	repo, err := git.PlainOpen(dotfiles)
+	repo, err := repository.OpenCheckout(dotfiles)
 	if err != nil {
 		slog.ErrorContext(ctx, "opening dotfiles checkout", "err", err)
 

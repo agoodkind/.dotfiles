@@ -56,9 +56,9 @@ func updateRepo(
 
 	_ = os.Setenv(dotfilesEnvKey, dotfiles)
 
-	repo, err := git.PlainOpen(dotfiles)
+	repo, err := OpenCheckout(dotfiles)
 	if err != nil {
-		return false, "", "", fmt.Errorf("open dotfiles: %w", err)
+		return false, "", "", err
 	}
 
 	head, err := repo.Head()

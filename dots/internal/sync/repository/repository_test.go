@@ -183,6 +183,7 @@ func TestUpdateRepoOnlyAppliesVerifiedReleases(t *testing.T) {
 	parent := createParentFixture(t)
 	consumer := filepath.Join(t.TempDir(), "consumer")
 	runGit(t, parent, "clone", "--depth=1", "--no-tags", "file://"+parent, consumer)
+	runGit(t, consumer, "config", "extensions.worktreeConfig", "true")
 	logger := newTestLogger(t)
 	before := runGitOutput(t, consumer, "rev-parse", "HEAD")
 	writeTestFile(t, os.Getenv("DOTS_BINARY"), "old")
@@ -229,6 +230,7 @@ func TestUpdateRepoOnlyAppliesVerifiedReleases(t *testing.T) {
 	}
 
 	runGit(t, parent, "tag", "202612270001-2-abcdef1")
+	runGit(t, consumer, "config", "--worktree", "user.name", "Release Test")
 	updateRepoForTest(t, consumer, logger, false)
 }
 
