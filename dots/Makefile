@@ -9,9 +9,27 @@ BINARY := dots
 CMD    := ./cmd/$(BINARY)
 VPKG   := goodkind.io/.dotfiles/internal/version
 
+INSTALL_DIR ?= $(or $(XDG_BIN_HOME),$(HOME)/.local/bin)
+override INSTALL_TARGETS := install deploy
+
+# Check the destination before bootstrap downloads build tools.
+ifneq ($(filter $(INSTALL_TARGETS),$(MAKECMDGOALS)),)
+    override install_check := $(shell bash ./bootstrap-go.sh --check-development \
+        "$(INSTALL_DIR)/$(BINARY)" \
+        "$(origin SWITCH_TO_DEVELOPMENT)" \
+        '$(subst ','"'"',$(value SWITCH_TO_DEVELOPMENT))')
+
+    ifneq ($(install_check),allowed)
+        $(error Installation refused)
+    endif
+endif
+
 GO_MK_MODULES := go-build.mk go-release.mk
 
 include bootstrap.mk
+
+# A local build can use the exact commit of a published release.
+GO_BUILD_LDFLAGS += -X $(VPKG).Version=dev-$(GIT_VERSION)
 
 .DEFAULT_GOAL := check
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-git/go-git/v5/plumbing/format/index"
 	"goodkind.io/.dotfiles/internal/telemetry"
+	"goodkind.io/.dotfiles/internal/version"
 	"goodkind.io/go-makefile/selfupdate"
 )
 
@@ -106,6 +107,9 @@ func configureTestRepository(t *testing.T, repository string) {
 
 func createParentFixture(t *testing.T) string {
 	t.Helper()
+	original := version.Version
+	t.Cleanup(func() { version.Version = original })
+	version.Version = "202612260000-1-abcdef0"
 	t.Setenv("DOTS_BINARY", filepath.Join(t.TempDir(), "installed dots"))
 	t.Setenv("DOTDOTFILES", "")
 	parent := filepath.Join(t.TempDir(), "parent")
@@ -233,6 +237,34 @@ func TestUpdateRepoOnlyAppliesVerifiedReleases(t *testing.T) {
 	runGit(t, parent, "tag", "202612270001-2-abcdef1")
 	runGit(t, consumer, "config", "--worktree", "user.name", "Release Test")
 	updateRepoForTest(t, consumer, logger, false)
+}
+
+func TestSyncPreservesDevelopmentBuild(t *testing.T) {
+	parent := createParentFixture(t)
+	consumer := filepath.Join(t.TempDir(), "consumer")
+	runGit(t, parent, "clone", parent, consumer)
+	before := runGitOutput(t, consumer, "rev-parse", "HEAD")
+	runGit(t, parent, "commit", "--allow-empty", "-m", "Publish release")
+	runGit(t, parent, "tag", releaseTag)
+	logger := newTestLogger(t)
+	binary := os.Getenv("DOTS_BINARY")
+	writeTestFile(t, binary, "development")
+
+	for _, local := range []string{"dev", "dev-" + releaseTag, releaseTag + "-dirty"} {
+		version.Version = local
+		_, _, _, err := updateRepo(t.Context(), consumer, logger, stageRelease)
+		if !errors.Is(err, errDevelopmentBuild) {
+			t.Fatalf("sync with %s: expected development build refusal, got %v", local, err)
+		}
+
+		if data, err := os.ReadFile(binary); err != nil || string(data) != "development" {
+			t.Fatalf("sync replaced %s: %q, %v", local, data, err)
+		}
+
+		if runGitOutput(t, consumer, "rev-parse", "HEAD") != before {
+			t.Fatalf("sync advanced the checkout for %s", local)
+		}
+	}
 }
 
 func TestCheckoutIndexChecksum(t *testing.T) {

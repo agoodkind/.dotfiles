@@ -109,6 +109,16 @@ if [ ! -f "$DOTDOTFILES/dots/bootstrap-go.sh" ]; then
 fi
 
 source "$DOTDOTFILES/dots/bootstrap-go.sh"
+if [[ "${1:-}" == --switch-to-release ]]; then
+    if [[ -n "${DOTS_BINARY:-}" ]]; then
+        printf 'Unset DOTS_BINARY before switching the cached installation.\n' >&2
+        exit 1
+    fi
+    install_dots_release --switch-to-release
+    shift
+elif [[ -z "${DOTS_BINARY:-}" && -f "$DOTS_BINARY_DIR/.dots.release" ]]; then
+    check_dots_installation "$DOTS_BINARY_DIR/dots" release
+fi
 if [ ! -d "$DOTDOTFILES/.git" ]; then
     # Archive bootstraps do not have git metadata yet, so the first install run
     # must skip git-backed steps until dots hydrates a managed checkout.

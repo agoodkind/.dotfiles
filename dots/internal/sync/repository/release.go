@@ -22,6 +22,10 @@ import (
 // ErrReleasePending means GitHub has not released this checkout yet.
 var ErrReleasePending = errors.New("wait for a dots release that includes the local commits")
 
+var errDevelopmentBuild = errors.New(
+	"dots cannot replace a development build during sync. Run ./install.sh --switch-to-release to switch intentionally",
+)
+
 type installBinaries func(
 	context.Context,
 	selfupdate.InstallReleaseBinariesOptions,
@@ -167,6 +171,10 @@ func installRelease(
 	tag string,
 	install installBinaries,
 ) error {
+	if !rollingTag.MatchString(version.Version) {
+		return errDevelopmentBuild
+	}
+
 	binary, err := util.DotsBinaryPath(ctx)
 	if err != nil {
 		return fmt.Errorf("locate the dots installation: %w", err)
