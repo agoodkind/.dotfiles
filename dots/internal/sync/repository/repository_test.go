@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-git/go-git/v5/plumbing/format/index"
 	"goodkind.io/.dotfiles/internal/telemetry"
 	"goodkind.io/go-makefile/selfupdate"
 )
@@ -232,6 +233,34 @@ func TestUpdateRepoOnlyAppliesVerifiedReleases(t *testing.T) {
 	runGit(t, parent, "tag", "202612270001-2-abcdef1")
 	runGit(t, consumer, "config", "--worktree", "user.name", "Release Test")
 	updateRepoForTest(t, consumer, logger, false)
+}
+
+func TestCheckoutIndexChecksum(t *testing.T) {
+	root := createParentFixture(t)
+	repo, err := OpenCheckout(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	path := filepath.Join(root, ".git", "index")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const trailerSize = 20
+	clear(data[len(data)-trailerSize:])
+	writeTestFile(t, path, string(data))
+	staged, err := repo.Storer.Index()
+	if err != nil || len(staged.Entries) != 1 || staged.Entries[0].Name != "tracked.txt" {
+		t.Fatalf("reading the index without a checksum: %v, %v", staged, err)
+	}
+
+	data[len(data)-1] = 1
+	writeTestFile(t, path, string(data))
+	if _, err := repo.Storer.Index(); !errors.Is(err, index.ErrInvalidChecksum) {
+		t.Fatalf("expected a checksum error, got %v", err)
+	}
 }
 
 func TestUpdateRepoWarnsAboutUnpushedCommits(t *testing.T) {

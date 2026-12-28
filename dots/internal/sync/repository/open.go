@@ -12,9 +12,12 @@ import (
 	"strings"
 
 	"github.com/go-git/go-billy/v5/osfs"
+	"github.com/go-git/go-billy/v5/util"
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/config"
+	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/cache"
+	"github.com/go-git/go-git/v5/plumbing/format/index"
 	"github.com/go-git/go-git/v5/storage/filesystem"
 )
 
@@ -91,4 +94,43 @@ func (store *checkoutStorage) Config() (*config.Config, error) {
 	}
 
 	return merged, nil
+}
+
+// Index reads the staging area, including indexes that omit the checksum.
+//
+// Git writes a zero trailer when index.skipHash is active. The go-git
+// decoder checks that trailer after it parses all entries and extensions.
+//
+// Example Git configuration:
+//
+//	[index]
+//	    skipHash = true
+func (store *checkoutStorage) Index() (*index.Index, error) {
+	staged, err := store.Storage.Index()
+	if err == nil {
+		return staged, nil
+	}
+
+	if !errors.Is(err, index.ErrInvalidChecksum) {
+		return nil, fmt.Errorf("read dotfiles index: %w", err)
+	}
+
+	data, err := util.ReadFile(store.Filesystem(), "index")
+	if err != nil {
+		slog.Warn("reading the dotfiles index", "err", err)
+
+		return nil, fmt.Errorf("read index file: %w", err)
+	}
+
+	var parsed index.Index
+	err = index.NewDecoder(bytes.NewReader(data)).Decode(&parsed)
+	if errors.Is(err, index.ErrInvalidChecksum) && bytes.HasSuffix(data, plumbing.ZeroHash[:]) {
+		return &parsed, nil
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("decode dotfiles index: %w", err)
+	}
+
+	return &parsed, nil
 }
