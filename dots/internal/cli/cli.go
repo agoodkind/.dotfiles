@@ -99,7 +99,6 @@ func newRoot() *cobra.Command {
 		newPerfCmd(),
 		newStorageCmd(),
 		newGitHookCmd(),
-		newRecoveryCmd(),
 		&cobra.Command{
 			Use:   "version",
 			Short: "Print the dots version",

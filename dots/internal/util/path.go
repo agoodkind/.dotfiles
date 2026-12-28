@@ -2,6 +2,7 @@
 package util
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -46,6 +47,37 @@ func ResolveConfigPath(value string, dotfiles string) string {
 			return os.Getenv(key)
 		},
 	)
+}
+
+// DotsBinaryPath returns the location where the updater installs dots.
+//
+// Example:
+//
+//	path, err := util.DotsBinaryPath(ctx)
+//	if err != nil {
+//		return err
+//	}
+func DotsBinaryPath(ctx context.Context) (string, error) {
+	if path := os.Getenv("DOTS_BINARY"); path != "" {
+		return path, nil
+	}
+
+	if dir := os.Getenv("DOTS_BINARY_DIR"); dir != "" {
+		return filepath.Join(dir, "dots"), nil
+	}
+
+	if cache := os.Getenv("XDG_CACHE_HOME"); cache != "" {
+		return filepath.Join(cache, "dots", "bin", "dots"), nil
+	}
+
+	home, err := os.UserHomeDir()
+	if err != nil {
+		slog.WarnContext(ctx, "cannot locate the dots cache", "err", err)
+
+		return "", fmt.Errorf("locate the dots cache: %w", err)
+	}
+
+	return filepath.Join(home, ".cache", "dots", "bin", "dots"), nil
 }
 
 // ZinitDir returns the standalone Zinit checkout path.

@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"syscall"
+
+	"github.com/go-git/go-git/v5"
 
 	"goodkind.io/.dotfiles/internal/runner"
 	"goodkind.io/.dotfiles/internal/sync/repository"
@@ -161,14 +161,21 @@ func restartSync(
 }
 
 func verifyRevision(ctx context.Context, dotfiles, revision string) error {
-	output, err := exec.CommandContext(ctx, "git", "-C", dotfiles, "rev-parse", "HEAD").Output()
+	repo, err := git.PlainOpen(dotfiles)
+	if err != nil {
+		slog.ErrorContext(ctx, "opening dotfiles checkout", "err", err)
+
+		return fmt.Errorf("open dotfiles checkout: %w", err)
+	}
+
+	head, err := repo.Head()
 	if err != nil {
 		slog.ErrorContext(ctx, "checking dotfiles revision", "err", err)
 
 		return fmt.Errorf("checking dotfiles revision: %w", err)
 	}
 
-	if strings.TrimSpace(string(output)) != revision {
+	if head.Hash().String() != revision {
 		return errRevisionChanged
 	}
 

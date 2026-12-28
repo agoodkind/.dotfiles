@@ -596,13 +596,6 @@ func enableGlobalHooks(t *testing.T, repo string) {
 	mustGit(t, repo, "config", "--global", scratchTmpDirKey, filepath.Join(root, "missing-scratch"))
 	t.Setenv("DOTS_BINARY", binary)
 	t.Setenv("DOTS_BINARY_DIR", filepath.Dir(binary))
-	t.Setenv("DOTS_BUILD_HASH_FILE", filepath.Join(filepath.Dir(binary), ".dots.build.hash"))
-	t.Setenv("DOTS_BUILD_LOCK_FILE", filepath.Join(filepath.Dir(binary), ".dots.build.lock"))
-	t.Setenv("GO_LOCAL_ROOT", filepath.Join(root, "go"))
-
-	for key, value := range dotsGoEnv {
-		t.Setenv(key, value)
-	}
 }
 
 func enableNativePreCommit(t *testing.T, repo string, dependencies ...string) {

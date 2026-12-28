@@ -16,17 +16,22 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
+
 	"goodkind.io/.dotfiles/internal/cmdexec"
 	"goodkind.io/.dotfiles/internal/runner"
 	"goodkind.io/.dotfiles/internal/sync"
 	"goodkind.io/.dotfiles/internal/sync/common"
 	"goodkind.io/.dotfiles/internal/sync/corpus"
 	"goodkind.io/.dotfiles/internal/telemetry"
+	"goodkind.io/.dotfiles/internal/version"
 )
 
 var (
-	installLogger *telemetry.Logger
-	stdinReader   *bufio.Reader
+	errReleaseMismatch = errors.New("dotfiles release does not match the installed dots binary")
+	installLogger      *telemetry.Logger
+	stdinReader        *bufio.Reader
 )
 
 type pendingGitConfig struct {
@@ -122,16 +127,12 @@ func runInstall(ctx context.Context, syncOpts sync.Options) error {
 		return fmt.Errorf("running sync: %w", err)
 	}
 
-	managedRepositoryErr := ensureManagedRepository(ctx)
-	if managedRepositoryErr != nil {
-		installLogger.WarnContextWithErr(
-			ctx,
-			"Failed to convert archive installation to git repository",
-			managedRepositoryErr,
-		)
+	skipNetwork := syncOpts.SkipNetwork || syncOpts.DryRun
+	if err := ensureManagedRepository(ctx, skipNetwork, dotfilesRepository); err != nil {
+		return err
 	}
 
-	if deferAgentSync && managedRepositoryErr == nil && managedRepositoryExists() {
+	if deferAgentSync && managedRepositoryExists() {
 		if err := runDeferredAgentSync(
 			ctx,
 			func(syncCtx context.Context) error {
@@ -559,109 +560,88 @@ func managedRepositoryExists() bool {
 	return err == nil
 }
 
-func ensureManagedRepository(ctx context.Context) error {
+func ensureManagedRepository(ctx context.Context, skipNetwork bool, origin string) error {
+	if skipNetwork {
+		return nil
+	}
+
 	dotfiles := dotfilesRoot()
-	if _, err := os.Stat(filepath.Clean(filepath.Join(dotfiles, ".git"))); err == nil {
+	metadata := filepath.Join(dotfiles, git.GitDirName)
+	if _, err := os.Lstat(metadata); err == nil {
 		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		slog.WarnContext(ctx, "checking the dotfiles checkout", "err", err)
+
+		return fmt.Errorf("check dotfiles metadata: %w", err)
 	}
 
-	if !runner.HasCommand("git") {
-		logTTYLine(
-			ctx,
-			"Git is still unavailable, so this archive install will stay unmanaged until git is installed.",
-		)
+	logTTYLine(ctx, "Setting up the dotfiles checkout for "+version.Version+".")
+	stage, err := os.MkdirTemp(dotfiles, ".dots-clone-*")
+	if err != nil {
+		slog.WarnContext(ctx, "creating the checkout directory", "err", err)
 
-		return nil
+		return fmt.Errorf("prepare the dotfiles checkout: %w", err)
 	}
+	defer os.RemoveAll(stage)
 
-	logTTYLine(
+	repo, err := git.PlainCloneContext(
 		ctx,
-		"Finishing the archive bootstrap by turning "+displayPath(dotfiles)+" into a git checkout.",
+		stage,
+		false,
+		&git.CloneOptions{
+			URL:           origin,
+			ReferenceName: plumbing.NewBranchReferenceName("main"),
+			SingleBranch:  true,
+			Tags:          git.AllTags,
+			NoCheckout:    true,
+		},
 	)
-	if err := cmdexec.RunWithLogger(
-		ctx,
-		installLogger,
-		"git",
-		"-C",
-		dotfiles,
-		"init",
-		"-b",
-		"main",
-	); err != nil {
-		slog.WarnContext(ctx, "initializing git checkout", "err", err)
-		return fmt.Errorf("initializing git checkout: %w", err)
+	if err != nil {
+		slog.WarnContext(ctx, "cloning the dotfiles repository", "err", err)
+
+		return fmt.Errorf("clone dotfiles: %w", err)
 	}
 
-	currentOrigin, _ := cmdexec.OutputTrimmed(
-		ctx,
-		"git",
-		"-C",
-		dotfiles,
-		"config",
-		"--local",
-		"--get",
-		"remote.origin.url",
-	)
-	switch {
-	case currentOrigin == "":
-		if err := cmdexec.Run(
-			ctx,
-			"git",
-			"-C",
-			dotfiles,
-			"remote",
-			"add",
-			"origin",
-			dotfilesRepository,
-		); err != nil {
-			slog.WarnContext(ctx, "adding git remote", "err", err)
-			return fmt.Errorf("adding git remote: %w", err)
-		}
-	case currentOrigin != dotfilesRepository:
-		if err := cmdexec.Run(
-			ctx,
-			"git",
-			"-C",
-			dotfiles,
-			"remote",
-			"set-url",
-			"origin",
-			dotfilesRepository,
-		); err != nil {
-			slog.WarnContext(ctx, "updating git remote", "err", err)
-			return fmt.Errorf("updating git remote: %w", err)
-		}
+	if err := checkoutRelease(repo); err != nil {
+		return err
 	}
 
-	if err := cmdexec.RunWithLogger(
-		ctx,
-		installLogger,
-		"git",
-		"-C",
-		dotfiles,
-		"fetch",
-		"origin",
-		"main",
-	); err != nil {
-		slog.WarnContext(ctx, "fetching dotfiles repository", "err", err)
-		return fmt.Errorf("fetching dotfiles repository: %w", err)
+	// Install only Git metadata to preserve local edits in the extracted archive.
+	if err := os.Rename(filepath.Join(stage, git.GitDirName), metadata); err != nil {
+		slog.WarnContext(ctx, "installing the dotfiles checkout", "err", err)
+
+		return fmt.Errorf("install dotfiles metadata: %w", err)
 	}
 
-	if err := cmdexec.RunWithLogger(
-		ctx,
-		installLogger,
-		"git",
-		"-C",
-		dotfiles,
-		"reset",
-		"--hard",
-		"origin/main",
-	); err != nil {
-		slog.WarnContext(ctx, "resetting dotfiles repository", "err", err)
-		return fmt.Errorf("resetting dotfiles repository: %w", err)
+	return nil
+}
+
+func checkoutRelease(repo *git.Repository) error {
+	tag := plumbing.NewTagReferenceName(version.Version)
+	commit, err := repo.ResolveRevision(plumbing.Revision(tag))
+	if err != nil {
+		slog.Warn("resolving the dotfiles release", "err", err)
+
+		return fmt.Errorf("resolve dotfiles release %s: %w", version.Version, err)
 	}
 
-	logTTYLine(ctx, "The dotfiles checkout can now update itself with git.")
+	if !strings.HasPrefix(commit.String(), version.Commit) {
+		return fmt.Errorf("%w: %s", errReleaseMismatch, version.Version)
+	}
+
+	worktree, err := repo.Worktree()
+	if err != nil {
+		slog.Warn("opening the dotfiles worktree", "err", err)
+
+		return fmt.Errorf("open the dotfiles worktree: %w", err)
+	}
+
+	reset := git.ResetOptions{Commit: *commit, Mode: git.MixedReset}
+	if err := worktree.Reset(&reset); err != nil {
+		slog.Warn("setting the dotfiles release", "err", err)
+
+		return fmt.Errorf("check out dotfiles release %s: %w", version.Version, err)
+	}
 
 	return nil
 }

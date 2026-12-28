@@ -4,7 +4,6 @@ set -u
 set -o pipefail
 
 DOTDOTFILES="${DOTDOTFILES:-$HOME/.dotfiles}"
-DOTFILES_ARCHIVE_URL="${DOTFILES_ARCHIVE_URL:-https://codeload.github.com/agoodkind/.dotfiles/tar.gz/refs/heads/main}"
 
 # Fresh-host bootstrap needs a tiny dependency probe before the repo is present.
 check_command() {
@@ -75,6 +74,14 @@ bootstrap_repo_from_archive() {
     trap 'rm -rf "$tmpdir"' EXIT
 
     echo "dotfiles: downloading installer repository archive..." >&2
+    if [[ -z "${DOTFILES_ARCHIVE_URL:-}" ]]; then
+        local release_url
+        release_url="$(curl -fsSIL -o /dev/null -w '%{url_effective}' \
+            --connect-timeout "${DOTS_DOWNLOAD_CONNECT_TIMEOUT:-20}" \
+            --max-time "${DOTS_DOWNLOAD_MAX_TIME:-600}" \
+            https://github.com/agoodkind/.dotfiles/releases/latest)"
+        DOTFILES_ARCHIVE_URL="https://codeload.github.com/agoodkind/.dotfiles/tar.gz/refs/tags/${release_url##*/}"
+    fi
     download_file "$DOTFILES_ARCHIVE_URL" "$archive_path"
 
     # GitHub source archives unpack into a single top-level directory. Validate

@@ -1,7 +1,6 @@
 package githook
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -52,7 +51,6 @@ func TestHarnessActiveClaudeWithCursorStillActive(t *testing.T) {
 var (
 	dotsBuildRoot  string
 	dotsBuildEnv   []string
-	dotsGoEnv      map[string]string
 	buildDotsOnce  sync.Once
 	buildDotsError error
 )
@@ -61,22 +59,7 @@ func dotsBinaryForTest(t *testing.T) string {
 	t.Helper()
 	binary := filepath.Join(dotsBuildRoot, "dots")
 	buildDotsOnce.Do(func() {
-		command := exec.Command("go", "env", "-json", "GOCACHE", "GOMODCACHE", "GOPATH")
-		command.Env = dotsBuildEnv
-		output, err := command.Output()
-		if err != nil {
-			buildDotsError = fmt.Errorf("read Go paths: %w", err)
-
-			return
-		}
-
-		if err := json.Unmarshal(output, &dotsGoEnv); err != nil {
-			buildDotsError = err
-
-			return
-		}
-
-		command = exec.Command("go", "build", "-buildvcs=false", "-o", binary, "./cmd/dots")
+		command := exec.Command("go", "build", "-buildvcs=false", "-o", binary, "./cmd/dots")
 		command.Dir = filepath.Join(sourceRootForTest(), "dots")
 		command.Env = dotsBuildEnv
 		if output, err := command.CombinedOutput(); err != nil {

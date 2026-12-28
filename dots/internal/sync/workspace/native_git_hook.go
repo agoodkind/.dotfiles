@@ -15,10 +15,10 @@ import (
 	"strings"
 
 	"goodkind.io/.dotfiles/internal/telemetry"
+	"goodkind.io/.dotfiles/internal/util"
 )
 
 const (
-	dotsEphemeralRunEnvKey    = "DOTS_EPHEMERAL_RUN"
 	preCommitEvent            = "pre-commit"
 	referenceTransactionEvent = "reference-transaction"
 	nativeHookPrefix          = "dotfiles-"
@@ -41,7 +41,7 @@ var (
 	errGitHookVersion = errors.New(
 		"the dotfiles hooks require Git 2.54 or newer; update Git and run sync again",
 	)
-	errDotsCommand        = errors.New("run install.sh to build the dots hook binary")
+	errDotsCommand        = errors.New("run install.sh to install the dots hook binary")
 	errHookNotSelected    = errors.New("inspect the effective Git hook settings")
 	errHookCommandChanged = errors.New("inspect the effective Git hook command")
 )
@@ -56,31 +56,6 @@ func installNativeGitHooks(ctx context.Context, dotfiles string, logger *telemet
 
 	if err := requireNativeHookGit(ctx); err != nil {
 		return err
-	}
-
-	if os.Getenv(dotsEphemeralRunEnvKey) == "1" {
-		binaryPath, pathErr := dotsBinaryPath(ctx)
-		if pathErr != nil {
-			return pathErr
-		}
-
-		_, statErr := os.Stat(binaryPath)
-		if errors.Is(statErr, os.ErrNotExist) {
-			slog.InfoContext(
-				ctx,
-				"skipping global git hook registration during ephemeral go run without cached dots binary",
-				"path",
-				binaryPath,
-			)
-			if logger != nil {
-				logger.InfoContext(
-					ctx,
-					"  skipping global git hook registration (ephemeral go run without cached dots binary)",
-				)
-			}
-
-			return nil
-		}
 	}
 
 	binary, err := installedDotsBinary(ctx)
@@ -145,33 +120,10 @@ func requireNativeHookGit(ctx context.Context) error {
 	return fmt.Errorf("%w (found %q)", errGitHookVersion, strings.TrimSpace(output))
 }
 
-func dotsBinaryPath(ctx context.Context) (string, error) {
-	if path := os.Getenv("DOTS_BINARY"); path != "" {
-		return path, nil
-	}
-
-	if dir := os.Getenv("DOTS_BINARY_DIR"); dir != "" {
-		return filepath.Join(dir, "dots"), nil
-	}
-
-	if cache := os.Getenv("XDG_CACHE_HOME"); cache != "" {
-		return filepath.Join(cache, "dots", "bin", "dots"), nil
-	}
-
-	home, err := os.UserHomeDir()
-	if err != nil {
-		slog.WarnContext(ctx, "cannot locate the dots cache", "err", err)
-
-		return "", fmt.Errorf("locate the dots cache: %w", err)
-	}
-
-	return filepath.Join(home, ".cache", "dots", "bin", "dots"), nil
-}
-
 func installedDotsBinary(ctx context.Context) (string, error) {
-	path, err := dotsBinaryPath(ctx)
+	path, err := util.DotsBinaryPath(ctx)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("locate the dots hook binary: %w", err)
 	}
 
 	path, err = filepath.Abs(path)
@@ -183,7 +135,7 @@ func installedDotsBinary(ctx context.Context) (string, error) {
 
 	info, err := buildinfo.ReadFile(path)
 	if err != nil {
-		return "", fmt.Errorf("run install.sh to build the dots hook binary at %q: %w", path, err)
+		return "", fmt.Errorf("run install.sh to install the dots hook binary at %q: %w", path, err)
 	}
 
 	if info.Path != "goodkind.io/.dotfiles/cmd/dots" {
@@ -200,7 +152,7 @@ func installedDotsBinary(ctx context.Context) (string, error) {
 	) // #nosec G702
 	if output, err := command.CombinedOutput(); err != nil {
 		return "", fmt.Errorf(
-			"run install.sh to rebuild the dots hook binary at %q: %w: %s",
+			"run install.sh to install the dots hook binary at %q: %w: %s",
 			path,
 			err,
 			strings.TrimSpace(string(output)),

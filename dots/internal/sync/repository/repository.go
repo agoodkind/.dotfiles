@@ -12,34 +12,36 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/object"
 	"goodkind.io/.dotfiles/internal/clock"
-	"goodkind.io/.dotfiles/internal/cmdexec"
 	"goodkind.io/.dotfiles/internal/gitdir"
 	"goodkind.io/.dotfiles/internal/telemetry"
+	"goodkind.io/go-makefile/selfupdate"
 )
 
 var (
 	errUpdateBlocked = errors.New("cannot update dotfiles")
 	errDiverged      = errors.New("reconcile local history with origin/main before updating")
-	errRemoteStatus  = errors.New("cannot determine remote status")
 )
 
-type remoteStatusCode string
+const dotfilesEnvKey = "DOTDOTFILES"
 
-const (
-	dotfilesEnvKey                        = "DOTDOTFILES"
-	remoteStatusUpToDate remoteStatusCode = "up-to-date"
-	remoteStatusAhead    remoteStatusCode = "ahead"
-	remoteStatusDiverged remoteStatusCode = "diverged"
-	remoteStatusBehind   remoteStatusCode = "behind"
-	remoteStatusUnknown  remoteStatusCode = "unknown"
-)
-
-// UpdateRepo fetches and fast-forwards the dotfiles git repository, returning whether commits were pulled and the old/new SHAs.
+// UpdateRepo fast-forwards the checkout to the latest signed dots release.
 func UpdateRepo(
 	ctx context.Context,
 	dotfiles string,
 	logger *telemetry.Logger,
+) (bool, string, string, error) {
+	return updateRepo(ctx, dotfiles, logger, selfupdate.InstallReleaseBinaries)
+}
+
+func updateRepo(
+	ctx context.Context,
+	dotfiles string,
+	logger *telemetry.Logger,
+	install installBinaries,
 ) (bool, string, string, error) {
 	if dotfiles == "" {
 		homeDir, err := os.UserHomeDir()
@@ -54,41 +56,34 @@ func UpdateRepo(
 
 	_ = os.Setenv(dotfilesEnvKey, dotfiles)
 
-	oldSHA, err := headRevision(ctx, dotfiles, logger)
+	repo, err := git.PlainOpen(dotfiles)
 	if err != nil {
+		return false, "", "", fmt.Errorf("open dotfiles: %w", err)
+	}
+
+	head, err := repo.Head()
+	if err != nil {
+		return false, "", "", fmt.Errorf("read dotfiles HEAD: %w", err)
+	}
+
+	if !head.Name().IsBranch() {
+		return false, "", "", fmt.Errorf("%w: detached HEAD", errUpdateBlocked)
+	}
+
+	if err := checkCheckout(ctx, repo, dotfiles, logger); err != nil {
 		return false, "", "", err
 	}
 
-	if err := runDotfilesUpdate(ctx, dotfiles, logger); err != nil {
+	if err := updateRelease(ctx, repo, logger, head, install); err != nil {
 		return false, "", "", err
 	}
 
-	newSHA, err := headRevision(ctx, dotfiles, logger)
+	updated, err := repo.Head()
 	if err != nil {
-		return false, "", "", err
+		return false, "", "", fmt.Errorf("read updated HEAD: %w", err)
 	}
 
-	return oldSHA != newSHA, oldSHA, newSHA, nil
-}
-
-func headRevision(ctx context.Context, dotfiles string, logger *telemetry.Logger) (string, error) {
-	output, err := cmdexec.OutputWithLoggerAndEnv(
-		ctx,
-		logger,
-		nil,
-		"git",
-		"-C",
-		dotfiles,
-		"rev-parse",
-		"HEAD",
-	)
-	if err != nil {
-		slog.ErrorContext(ctx, "reading checkout revision", "err", err)
-
-		return "", fmt.Errorf("running git rev-parse HEAD: %w", err)
-	}
-
-	return strings.TrimSpace(output), nil
+	return head.Hash() != updated.Hash(), head.Hash().String(), updated.Hash().String(), nil
 }
 
 // UpdateGitRepoSync returns the updated revision or skips Git.
@@ -109,134 +104,56 @@ func UpdateGitRepoSync(
 	return revision, err
 }
 
-func runDotfilesUpdate(ctx context.Context, dotfiles string, logger *telemetry.Logger) error {
-	layout, layoutErr := gitdir.Resolve(ctx, dotfiles, logger)
-	reason := checkDotfilesGitHealth(ctx, dotfiles, layout, logger)
-	if reason != "" {
-		return fmt.Errorf("%w: %s", errUpdateBlocked, reason)
-	}
-
-	if layoutErr == nil {
-		clearStaleGitLocks(ctx, layout, logger)
-	}
-
-	if err := cmdexec.RunWithLoggerAndEnv(
-		ctx,
-		logger,
-		nil,
-		"git",
-		"-C",
-		dotfiles,
-		"fetch",
-		"origin",
-		"--prune",
-		"--no-recurse-submodules",
-	); err != nil {
-		slog.WarnContext(ctx, "repository: fetching origin", "err", err)
-
-		return fmt.Errorf("running git fetch: %w", err)
-	}
-
-	remoteStatus, ahead, err := getRemoteStatus(ctx, dotfiles, logger)
-	if err != nil {
-		return err
-	}
-
-	logger.InfoContext(ctx, "  remote status: "+string(remoteStatus))
-	switch remoteStatus {
-	case remoteStatusUpToDate:
-		return nil
-	case remoteStatusAhead:
-		warnAhead(ctx, logger, ahead)
-
-		return nil
-	case remoteStatusDiverged:
-		return errDiverged
-	case remoteStatusBehind:
-		// Git checks for conflicting paths before updating the index or checkout.
-	case remoteStatusUnknown:
-		return errRemoteStatus
-	default:
-		return fmt.Errorf("%w: %s", errRemoteStatus, remoteStatus)
-	}
-
-	if err := cmdexec.RunWithLoggerAndEnv(
-		ctx,
-		logger,
-		nil,
-		"git",
-		"-C",
-		dotfiles,
-		"merge",
-		"--ff-only",
-		"--no-autostash",
-		"--no-overwrite-ignore",
-		"origin/main",
-	); err != nil {
-		slog.WarnContext(ctx, "fast-forwarding dotfiles", "err", err)
-
-		return fmt.Errorf("fast-forward merge failed: %w", err)
-	}
-
-	return nil
-}
-
-func checkDotfilesGitHealth(
+func checkCheckout(
 	ctx context.Context,
-	dotfiles string,
-	layout gitdir.Info,
+	repo *git.Repository,
+	root string,
 	logger *telemetry.Logger,
-) string {
-	branch, err := cmdexec.OutputWithLoggerAndEnv(
-		ctx,
-		logger,
-		nil,
-		"git",
-		"-C",
-		dotfiles,
-		"symbolic-ref",
-		"-q",
-		"HEAD",
-	)
-	if err != nil || strings.TrimSpace(branch) == "" {
-		return "detached HEAD"
-	}
+) error {
+	dir := filepath.Join(root, ".git")
+	metadata, err := os.OpenRoot(filepath.Clean(dir))
+	if err != nil {
+		slog.WarnContext(ctx, "opening Git metadata", "err", err)
 
-	if gitCommandSucceeds(ctx, dotfiles, "rev-parse", "-q", "--verify", "MERGE_HEAD") {
-		return "merge in progress"
+		return fmt.Errorf("open Git metadata: %w", err)
 	}
+	defer metadata.Close()
 
-	// Rebase state is per-worktree, so it lives in the worktree git directory
-	// rather than the shared one.
-	gitDirPath := layout.GitDir
-	if gitDirPath == "" {
-		gitDirPath = filepath.Join(dotfiles, ".git")
-	}
-
-	if gitRoot, err := os.OpenRoot(filepath.Clean(gitDirPath)); err == nil {
-		_, mergeErr := gitRoot.Stat("rebase-merge")
-		_, applyErr := gitRoot.Stat("rebase-apply")
-		_ = gitRoot.Close()
-		if mergeErr == nil || applyErr == nil {
-			return "rebase in progress"
+	for _, name := range []string{"MERGE_HEAD", "rebase-merge", "rebase-apply"} {
+		if _, err := metadata.Stat(name); err == nil {
+			return fmt.Errorf("%w: finish the merge or rebase first", errUpdateBlocked)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("inspect %s: %w", name, err)
 		}
 	}
 
-	if output, err := cmdexec.OutputWithLoggerAndEnv(
-		ctx,
-		logger,
-		nil,
-		"git",
-		"-C",
-		dotfiles,
-		"ls-files",
-		"-u",
-	); err == nil &&
-		strings.TrimSpace(output) != "" {
-		return "unmerged paths"
+	index, err := repo.Storer.Index()
+	if err != nil {
+		return fmt.Errorf("read dotfiles index: %w", err)
 	}
 
-	return ""
+	for _, entry := range index.Entries {
+		if entry.Stage != 0 {
+			return fmt.Errorf("%w: unmerged path %s", errUpdateBlocked, entry.Name)
+		}
+	}
+
+	clearStaleGitLocks(
+		ctx,
+		gitdir.Info{Root: root, GitDir: dir, CommonDir: dir, IsWorktree: false},
+		logger,
+	)
+	var options git.FetchOptions
+	options.RemoteName = "origin"
+	options.Prune = true
+	options.Tags = git.AllTags
+	if err := repo.FetchContext(ctx, &options); err != nil &&
+		!errors.Is(err, git.NoErrAlreadyUpToDate) {
+		slog.WarnContext(ctx, "fetching dotfiles", "err", err)
+		return fmt.Errorf("fetch dotfiles: %w", err)
+	}
+
+	return nil
 }
 
 // staleLockAge is how old a git lock file must be before it is treated as
@@ -351,46 +268,48 @@ func subdirectories(root string) []string {
 	return found
 }
 
-func getRemoteStatus(
+func checkHistory(
 	ctx context.Context,
-	dotfiles string,
 	logger *telemetry.Logger,
-) (remoteStatusCode, int, error) {
-	counts, err := cmdexec.OutputWithLoggerAndEnv(
-		ctx,
-		logger,
-		nil,
-		"git",
-		"-C",
-		dotfiles,
-		"rev-list",
-		"--left-right",
-		"--count",
-		"HEAD...origin/main",
-	)
+	local *object.Commit,
+	remote *object.Commit,
+) error {
+	if local.Hash == remote.Hash {
+		return nil
+	}
+
+	behind, err := local.IsAncestor(remote)
 	if err != nil {
-		slog.ErrorContext(ctx, "comparing HEAD with origin/main", "err", err)
+		slog.WarnContext(ctx, "comparing dotfiles commits", "err", err)
 
-		return remoteStatusUnknown, 0, fmt.Errorf("comparing HEAD with origin/main: %w", err)
+		return fmt.Errorf("compare dotfiles commits: %w", err)
 	}
 
-	var ahead, behind int
-	if _, err := fmt.Sscan(counts, &ahead, &behind); err != nil {
-		slog.ErrorContext(ctx, "reading git revision counts", "err", err)
-
-		return remoteStatusUnknown, 0, fmt.Errorf("reading git revision counts: %w", err)
+	if behind {
+		return nil
 	}
 
-	switch {
-	case ahead > 0 && behind > 0:
-		return remoteStatusDiverged, ahead, nil
-	case ahead > 0:
-		return remoteStatusAhead, ahead, nil
-	case behind > 0:
-		return remoteStatusBehind, 0, nil
-	default:
-		return remoteStatusUpToDate, 0, nil
+	ahead, err := remote.IsAncestor(local)
+	if err != nil {
+		return fmt.Errorf("check local commits: %w", err)
 	}
+
+	if !ahead {
+		return errDiverged
+	}
+
+	count := 0
+	commits := object.NewCommitPreorderIter(local, nil, []plumbing.Hash{remote.Hash})
+	if err := commits.ForEach(func(*object.Commit) error {
+		count++
+		return nil
+	}); err != nil {
+		return fmt.Errorf("count unpushed commits: %w", err)
+	}
+
+	warnAhead(ctx, logger, count)
+
+	return ErrReleasePending
 }
 
 func warnAhead(ctx context.Context, logger *telemetry.Logger, ahead int) {
@@ -407,13 +326,6 @@ func warnAhead(ctx context.Context, logger *telemetry.Logger, ahead int) {
 			logger.WarnContextWithErr(ctx, "Could not queue the dotfiles warning", err)
 		}
 	}
-}
-
-func gitCommandSucceeds(ctx context.Context, worktree string, args ...string) bool {
-	commandArgs := append([]string{"-C", worktree}, args...)
-	_, err := cmdexec.OutputWithLoggerAndEnv(ctx, nil, nil, "git", commandArgs...)
-
-	return err == nil
 }
 
 // LoadOverrides reads machine-specific override settings from the local environment.

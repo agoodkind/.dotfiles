@@ -11,9 +11,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -41,17 +41,6 @@ func AssertContains(output, substr string) error {
 	}
 
 	return fmt.Errorf("expected output to contain %q\n%s", substr, output)
-}
-
-// AssertBuildCount returns an error if output does not contain exactly
-// expectedCount occurrences of "dots: building binary".
-func AssertBuildCount(output string, expectedCount int) error {
-	actualCount := strings.Count(output, "dots: building binary")
-	if actualCount != expectedCount {
-		return fmt.Errorf("expected %d build lines, got %d\n%s", expectedCount, actualCount, output)
-	}
-
-	return nil
 }
 
 // AssertNoStrictWarnings returns an error if output contains sync warning markers.
@@ -137,54 +126,6 @@ func PathWithEntries(pathEnv string, entries ...string) string {
 	}
 
 	return strings.Join(parts, ":")
-}
-
-// HoldBuildLockFor holds an exclusive flock on lockFile for duration then
-// releases it asynchronously. Returns a channel that closes when released.
-func HoldBuildLockFor(lockFile string, duration time.Duration) (<-chan struct{}, error) {
-	if err := os.MkdirAll(filepath.Dir(lockFile), 0o755); err != nil {
-		slog.Error("creating lock directory", "err", err)
-		return nil, fmt.Errorf("creating lock directory: %w", err)
-	}
-
-	file, err := os.OpenFile(lockFile, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		slog.Error("opening build lock", "err", err)
-		return nil, fmt.Errorf("opening build lock: %w", err)
-	}
-
-	// Bounds-check before converting uintptr fd to int (satisfies gosec G115).
-	// POSIX fds are small non-negative integers; this guard is a no-op in practice.
-	rawFD := file.Fd()
-	if rawFD > uintptr(^uint(0)>>1) {
-		_ = file.Close()
-		return nil, fmt.Errorf("file descriptor %d exceeds valid flock range", rawFD)
-	}
-
-	fd := int(rawFD)
-	if err := syscall.Flock(fd, syscall.LOCK_EX); err != nil {
-		_ = file.Close()
-		slog.Error("holding build lock", "err", err)
-
-		return nil, fmt.Errorf("holding build lock: %w", err)
-	}
-
-	released := make(chan struct{})
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				slog.Error("panic in hold-lock goroutine", "err", fmt.Errorf("%v", r))
-			}
-		}()
-		defer close(released)
-		timer := time.NewTimer(duration)
-		defer timer.Stop()
-		<-timer.C
-		_ = syscall.Flock(fd, syscall.LOCK_UN)
-		_ = file.Close()
-	}()
-
-	return released, nil
 }
 
 // liveStream forwards smoke output to a live stream (stdout or stderr) while
@@ -291,7 +232,8 @@ func GetenvDefault(name, fallback string) string {
 func EnvValue(env []string, key string) string {
 	prefix := key + "="
 
-	for _, entry := range env {
+	// A command uses the last value when its environment repeats a key.
+	for _, entry := range slices.Backward(env) {
 		if strings.HasPrefix(entry, prefix) {
 			return entry[len(prefix):]
 		}

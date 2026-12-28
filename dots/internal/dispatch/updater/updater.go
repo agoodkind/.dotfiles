@@ -48,6 +48,11 @@ func Run(
 		ctx,
 		func(ctx context.Context) (syncer.Mode, string, error) {
 			_, _, revision, err := repository.UpdateRepo(ctx, dotfiles, dispatchLogger)
+			if errors.Is(err, repository.ErrReleasePending) {
+				dispatchLogger.InfoContext(ctx, "Waiting for a dots release for this checkout")
+				return syncer.Quick, "", nil
+			}
+
 			if err != nil {
 				slog.WarnContext(ctx, "updating dotfiles", "err", err)
 

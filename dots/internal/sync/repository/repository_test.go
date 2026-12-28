@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"goodkind.io/.dotfiles/internal/telemetry"
+	"goodkind.io/go-makefile/selfupdate"
 )
 
 // TestMain hides the global and system git config from the test repositories.
@@ -104,6 +105,8 @@ func configureTestRepository(t *testing.T, repository string) {
 
 func createParentFixture(t *testing.T) string {
 	t.Helper()
+	t.Setenv("DOTS_BINARY", filepath.Join(t.TempDir(), "installed dots"))
+	t.Setenv("DOTDOTFILES", "")
 	parent := filepath.Join(t.TempDir(), "parent")
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		t.Fatalf("creating parent repository: %v", err)
@@ -134,9 +137,22 @@ func newTestLogger(t *testing.T) *telemetry.Logger {
 	return logger
 }
 
+const releaseTag = "202612270000-1-abcdef0"
+
+func stageRelease(
+	_ context.Context,
+	request selfupdate.InstallReleaseBinariesOptions,
+) ([]selfupdate.InstallReleaseBinaryResult, error) {
+	return nil, os.WriteFile(
+		filepath.Join(request.BinDir, "dots"),
+		[]byte(request.Options[0].ExpectedCommit),
+		0o700,
+	)
+}
+
 func updateRepoForTest(t *testing.T, repository string, logger *telemetry.Logger, wantPulled bool) {
 	t.Helper()
-	pulled, _, revision, err := UpdateRepo(context.Background(), repository, logger)
+	pulled, _, revision, err := updateRepo(t.Context(), repository, logger, stageRelease)
 	if err != nil {
 		t.Fatalf("UpdateRepo: %v", err)
 	}
@@ -150,6 +166,10 @@ func updateRepoForTest(t *testing.T, repository string, logger *telemetry.Logger
 	if pulled != wantPulled {
 		t.Fatalf("UpdateRepo pulled = %t, want %t", pulled, wantPulled)
 	}
+
+	if got, err := os.ReadFile(os.Getenv("DOTS_BINARY")); err != nil || string(got) != revision {
+		t.Fatalf("installed binary revision = %q, want %q, error %v", got, revision, err)
+	}
 }
 
 func writeTestFile(t *testing.T, path string, content string) {
@@ -157,6 +177,59 @@ func writeTestFile(t *testing.T, path string, content string) {
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestUpdateRepoOnlyAppliesVerifiedReleases(t *testing.T) {
+	parent := createParentFixture(t)
+	consumer := filepath.Join(t.TempDir(), "consumer")
+	runGit(t, parent, "clone", "--depth=1", "--no-tags", "file://"+parent, consumer)
+	logger := newTestLogger(t)
+	before := runGitOutput(t, consumer, "rev-parse", "HEAD")
+	writeTestFile(t, os.Getenv("DOTS_BINARY"), "old")
+
+	runGit(t, parent, "commit", "--allow-empty", "-m", "Publish release")
+	released := runGitOutput(t, parent, "rev-parse", "HEAD")
+	runGit(t, parent, "tag", releaseTag)
+	runGit(t, parent, "commit", "--allow-empty", "-m", "Start another release")
+	runGit(t, parent, "tag", "unrelated")
+
+	downloadErr := errors.New("download failed")
+	failDownload := func(
+		_ context.Context,
+		request selfupdate.InstallReleaseBinariesOptions,
+	) ([]selfupdate.InstallReleaseBinaryResult, error) {
+		option := request.Options[0]
+		if request.Version != "" || request.Channel != selfupdate.ReleaseChannelRolling ||
+			option.ExpectedCommit != strings.TrimSpace(released) ||
+			option.Config.ValidateMatch != "dots "+releaseTag {
+			t.Fatalf("wrong release request: %+v", request)
+		}
+
+		return nil, downloadErr
+	}
+
+	_, _, _, err := updateRepo(t.Context(), consumer, logger, failDownload)
+	if !errors.Is(err, downloadErr) || runGitOutput(t, consumer, "rev-parse", "HEAD") != before {
+		t.Fatalf("expected failed download to preserve the checkout, got %v", err)
+	}
+
+	if got, err := os.ReadFile(os.Getenv("DOTS_BINARY")); err != nil || string(got) != "old" {
+		t.Fatalf("failed download replaced the binary: %q, %v", got, err)
+	}
+
+	updateRepoForTest(t, consumer, logger, true)
+	if got := runGitOutput(t, consumer, "rev-parse", "HEAD"); got != released {
+		t.Fatalf("updater applied %q, want published revision %q", got, released)
+	}
+
+	runGit(t, consumer, "merge", "--ff-only", "origin/main")
+	_, _, _, err = updateRepo(t.Context(), consumer, logger, failDownload)
+	if !errors.Is(err, ErrReleasePending) {
+		t.Fatalf("expected to defer a manually advanced checkout, got %v", err)
+	}
+
+	runGit(t, parent, "tag", "202612270001-2-abcdef1")
+	updateRepoForTest(t, consumer, logger, false)
 }
 
 func TestUpdateRepoWarnsAboutUnpushedCommits(t *testing.T) {
@@ -171,12 +244,14 @@ func TestUpdateRepoWarnsAboutUnpushedCommits(t *testing.T) {
 	logger := newTestLogger(t)
 	notifications := filepath.Join(home, ".cache", "dotfiles", "notifications")
 
-	updateRepoForTest(t, consumer, logger, false)
-
 	for _, count := range []string{"1 commit", "2 commits"} {
 		runGit(t, consumer, "commit", "--allow-empty", "-m", "Local change")
 		head := runGitOutput(t, consumer, "rev-parse", "HEAD")
-		updateRepoForTest(t, consumer, logger, false)
+		_, _, _, err := UpdateRepo(t.Context(), consumer, logger)
+		if !errors.Is(err, ErrReleasePending) {
+			t.Fatalf("expected to defer unpushed commits, got %v", err)
+		}
+
 		if got := runGitOutput(t, consumer, "rev-parse", "HEAD"); got != head {
 			t.Fatalf("updater changed local HEAD from %q to %q", head, got)
 		}
@@ -215,14 +290,14 @@ func TestUpdateRepoPreservesStagedParentChangesDuringFastForward(t *testing.T) {
 	runGit(t, parent, "clone", remote, consumer)
 	configureTestRepository(t, consumer)
 	logger := newTestLogger(t)
-	updateRepoForTest(t, consumer, logger, false)
 	writeTestFile(t, filepath.Join(consumer, "local.txt"), "staged work\n")
 	runGit(t, consumer, "add", "local.txt")
 	before := runGitOutput(t, consumer, "diff", "--cached")
 	writeTestFile(t, filepath.Join(parent, "upstream.txt"), "upstream\n")
 	runGit(t, parent, "add", "upstream.txt")
 	runGit(t, parent, "commit", "-m", "Add upstream")
-	runGit(t, parent, "push", "origin", "main")
+	runGit(t, parent, "tag", releaseTag)
+	runGit(t, parent, "push", "origin", "main", releaseTag)
 	updateRepoForTest(t, consumer, logger, true)
 	after := runGitOutput(t, consumer, "diff", "--cached")
 	if strings.TrimSpace(before) != strings.TrimSpace(after) {
@@ -249,10 +324,16 @@ func TestUpdateRepoKeepsDraftInPlaceUntilCollisionResolved(t *testing.T) {
 	writeTestFile(t, filepath.Join(parent, "draft.txt"), "incoming\n")
 	runGit(t, parent, "add", "draft.txt")
 	runGit(t, parent, "commit", "-m", "Add upstream draft")
+	runGit(t, parent, "tag", releaseTag)
+	writeTestFile(t, os.Getenv("DOTS_BINARY"), "old")
 
 	for range 2 {
-		if _, _, _, err := UpdateRepo(t.Context(), consumer, logger); err == nil {
+		if _, _, _, err := updateRepo(t.Context(), consumer, logger, stageRelease); err == nil {
 			t.Fatal("expected the untracked draft to block the fast-forward")
+		}
+
+		if got, err := os.ReadFile(os.Getenv("DOTS_BINARY")); err != nil || string(got) != "old" {
+			t.Fatalf("blocked fast-forward replaced the binary: %q, %v", got, err)
 		}
 
 		if got := runGitOutput(t, consumer, "rev-parse", "HEAD"); got != head {
@@ -294,16 +375,16 @@ func TestUpdateRepoPreservesIgnoredParentFile(t *testing.T) {
 	runGit(t, parent, "clone", remote, consumer)
 	configureTestRepository(t, consumer)
 	logger := newTestLogger(t)
-	updateRepoForTest(t, consumer, logger, false)
 	local := filepath.Join(consumer, "ignored.txt")
 	writeTestFile(t, local, "unique local parent file\n")
 	writeTestFile(t, filepath.Join(parent, "ignored.txt"), "tracked upstream\n")
 	runGit(t, parent, "add", "--force", "ignored.txt")
 	runGit(t, parent, "commit", "-m", "Track ignored parent file")
-	runGit(t, parent, "push", "origin", "main")
-	_, _, _, updateErr := UpdateRepo(context.Background(), consumer, logger)
-	if updateErr == nil {
-		t.Fatal("want local ignored file collision error")
+	runGit(t, parent, "tag", releaseTag)
+	runGit(t, parent, "push", "origin", "main", releaseTag)
+	_, _, _, updateErr := updateRepo(t.Context(), consumer, logger, stageRelease)
+	if updateErr == nil || !strings.Contains(updateErr.Error(), "fast-forward merge failed") {
+		t.Fatalf("want local ignored file collision error, got %v", updateErr)
 	}
 
 	content, err := os.ReadFile(local)
