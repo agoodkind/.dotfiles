@@ -143,15 +143,6 @@ func checkCheckout(
 		gitdir.Info{Root: root, GitDir: dir, CommonDir: dir, IsWorktree: false},
 		logger,
 	)
-	var options git.FetchOptions
-	options.RemoteName = "origin"
-	options.Prune = true
-	options.Tags = git.AllTags
-	if err := repo.FetchContext(ctx, &options); err != nil &&
-		!errors.Is(err, git.NoErrAlreadyUpToDate) {
-		slog.WarnContext(ctx, "fetching dotfiles", "err", err)
-		return fmt.Errorf("fetch dotfiles: %w", err)
-	}
 
 	return nil
 }

@@ -36,11 +36,16 @@ func updateRelease(
 	head *plumbing.Reference,
 	install installBinaries,
 ) error {
-	remote, err := repo.Reference(plumbing.NewRemoteReferenceName("origin", "main"), true)
+	remote, err := repo.Remote("origin")
 	if err != nil {
-		slog.WarnContext(ctx, "reading the remote dotfiles branch", "err", err)
+		slog.WarnContext(ctx, "opening the dotfiles remote", "err", err)
 
-		return fmt.Errorf("read origin/main: %w", err)
+		return fmt.Errorf("open dotfiles origin: %w", err)
+	}
+
+	refs, err := remote.ListContext(ctx, &git.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("list remote dotfiles references: %w", err)
 	}
 
 	current, err := repo.CommitObject(head.Hash())
@@ -48,16 +53,16 @@ func updateRelease(
 		return fmt.Errorf("read local commit: %w", err)
 	}
 
-	tip, err := repo.CommitObject(remote.Hash())
+	tip, err := fetchMain(ctx, repo, remote, refs)
 	if err != nil {
-		return fmt.Errorf("read origin/main commit: %w", err)
+		return err
 	}
 
 	if err := checkHistory(ctx, logger, current, tip); err != nil {
 		return err
 	}
 
-	tag, target, err := latestRelease(repo, current, tip)
+	tag, target, err := latestRelease(refs, current, tip)
 	if err != nil {
 		return err
 	}
@@ -69,26 +74,68 @@ func updateRelease(
 	return installRelease(ctx, logger, repo, current, target, tag, install)
 }
 
-func latestRelease(
+// Publishing a tag does not require another pack of Git objects.
+func fetchMain(
+	ctx context.Context,
 	repo *git.Repository,
+	remote *git.Remote,
+	refs []*plumbing.Reference,
+) (*object.Commit, error) {
+	var tip plumbing.Hash
+
+	for _, ref := range refs {
+		if ref.Name() == plumbing.NewBranchReferenceName("main") {
+			tip = ref.Hash()
+
+			break
+		}
+	}
+
+	if tip.IsZero() {
+		return nil, fmt.Errorf("find main on origin: %w", plumbing.ErrReferenceNotFound)
+	}
+
+	local, err := repo.Reference(plumbing.NewRemoteReferenceName("origin", "main"), true)
+	if err != nil && !errors.Is(err, plumbing.ErrReferenceNotFound) {
+		return nil, fmt.Errorf("read origin/main: %w", err)
+	}
+
+	if local == nil || local.Hash() != tip {
+		var options git.FetchOptions
+		options.Prune = true
+		options.Tags = git.AllTags
+		if err := remote.FetchContext(ctx, &options); err != nil &&
+			!errors.Is(err, git.NoErrAlreadyUpToDate) {
+			slog.WarnContext(ctx, "fetching dotfiles", "err", err)
+
+			return nil, fmt.Errorf("fetch dotfiles: %w", err)
+		}
+	}
+
+	commit, err := repo.CommitObject(tip)
+	if err != nil {
+		return nil, fmt.Errorf("read origin/main commit: %w", err)
+	}
+
+	return commit, nil
+}
+
+func latestRelease(
+	refs []*plumbing.Reference,
 	current *object.Commit,
 	tip *object.Commit,
 ) (string, *object.Commit, error) {
-	tags, err := repo.Tags()
-	if err != nil {
-		return "", nil, fmt.Errorf("read release tags: %w", err)
-	}
-
 	releases := make(map[plumbing.Hash]string)
-	if err := tags.ForEach(func(ref *plumbing.Reference) error {
+
+	for _, ref := range refs {
+		if !ref.Name().IsTag() {
+			continue
+		}
+
 		tag := ref.Name().Short()
 		if rollingTag.MatchString(tag) && tag > releases[ref.Hash()] {
 			releases[ref.Hash()] = tag
 		}
-
-		return nil
-	}); err != nil {
-		return "", nil, fmt.Errorf("list release tags: %w", err)
 	}
 
 	for {
@@ -100,12 +147,14 @@ func latestRelease(
 			return "", nil, ErrReleasePending
 		}
 
-		tip, err = tip.Parent(0)
+		parent, err := tip.Parent(0)
 		if err != nil {
 			slog.Warn("reading dotfiles release history", "err", err)
 
 			return "", nil, fmt.Errorf("read release history: %w", err)
 		}
+
+		tip = parent
 	}
 }
 
