@@ -4,19 +4,12 @@
 # for the canonical entry points (build/check/lint/fmt) and per-linter
 # sub-targets (lint-golangci, lint-format, lint-gocyclo, lint-deadcode,
 # staticcheck-extra). Refresh baselines via the matching *-baseline target.
-#
-# dots Makefile.
-# Build/lint pipeline lives in go-makefile and is fetched at runtime.
-# dots ships via bootstrap-go.sh (which `go run`s from source); release-mk
-# is intentionally omitted.
 
-# Identity. No VPKG: dots has no version package; build metadata is not
-# stamped because dots is `go run`-from-source, not a distributed binary.
 BINARY := dots
 CMD    := ./cmd/$(BINARY)
+VPKG   := goodkind.io/.dotfiles/internal/version
 
-# Pipeline modules
-GO_MK_MODULES := go-build.mk
+GO_MK_MODULES := go-build.mk go-release.mk
 
 include bootstrap.mk
 

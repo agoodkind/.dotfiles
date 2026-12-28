@@ -9,11 +9,11 @@ import (
 	"github.com/spf13/cobra"
 
 	syncer "goodkind.io/.dotfiles/internal/sync"
+	"goodkind.io/.dotfiles/internal/version"
 )
 
 const (
 	homeEnvKey   = "HOME"
-	version      = "0.1.0"
 	exitOK       = 0
 	exitError    = 1
 	exitUsage    = 2
@@ -76,7 +76,7 @@ func newRoot() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "dots",
 		Short:         "Manage dotfiles and shell maintenance",
-		Version:       version,
+		Version:       version.Version,
 		Args:          cobra.NoArgs,
 		SilenceErrors: true,
 		SilenceUsage:  true,
@@ -105,7 +105,7 @@ func newRoot() *cobra.Command {
 			Short: "Print the dots version",
 			Args:  cobra.NoArgs,
 			Run: func(cmd *cobra.Command, _ []string) {
-				cmd.Println("dots", version)
+				cmd.Println("dots", version.Version)
 			},
 		},
 	)
