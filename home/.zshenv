@@ -122,6 +122,10 @@ if [[ -r "$HOME/.config/clyde/secrets/adapter-token" ]]; then
     export CODEX_CLYDE_API_KEY="$(<"$HOME/.config/clyde/secrets/adapter-token")"
 fi
 
+if [[ -f "$HOME/.zshenv.local" ]]; then
+    source "$HOME/.zshenv.local"
+fi
+
 if [[ -f "$HOME/.cargo/env" ]]; then
     source "$HOME/.cargo/env"
 fi
