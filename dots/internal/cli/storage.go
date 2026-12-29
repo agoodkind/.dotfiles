@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
@@ -23,7 +24,12 @@ func newStorageCmd() *cobra.Command {
 		},
 	}
 
-	cmd.AddCommand(newStorageCleanCmd(), newStorageSyncLinksCmd(), newStorageInstallServicesCmd())
+	cmd.AddCommand(
+		newStorageCleanCmd(),
+		newStorageEvictCmd(),
+		newStorageSyncLinksCmd(),
+		newStorageInstallServicesCmd(),
+	)
 
 	return cmd
 }
@@ -35,6 +41,17 @@ func newStorageCleanCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runStorageClean(cmd)
+		},
+	}
+}
+
+func newStorageEvictCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "evict",
+		Short: "Evict the oldest entries from size-only build caches",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runStorageEvict(cmd)
 		},
 	}
 }
@@ -88,7 +105,13 @@ func openStorageLogger() (*telemetry.Logger, string, error) {
 	return logger, logPath, nil
 }
 
-func runStorageClean(cmd *cobra.Command) error {
+// runStorageJob loads the storage config, runs job, and logs its summary. It
+// queues a shell notification when either step fails.
+func runStorageJob(
+	cmd *cobra.Command,
+	name string,
+	job func(ctx context.Context, cfg storage.Config) (string, error),
+) error {
 	ctx := telemetry.WithRun(cmd.Context())
 	logger, logPath, err := openStorageLogger()
 	if err != nil {
@@ -97,88 +120,80 @@ func runStorageClean(cmd *cobra.Command) error {
 
 	defer func() { _ = logger.Close() }()
 
+	var summary string
+
 	cfg, err := storage.Load("")
+	if err == nil {
+		summary, err = job(ctx, cfg)
+	}
+
 	if err != nil {
-		slog.ErrorContext(ctx, "cli: runStorageClean: loading config", "err", err)
-		logger.ErrorContextWithErr(ctx, "loading storage config", err)
+		slog.ErrorContext(ctx, "cli: runStorageJob: running job", "job", name, "err", err)
+		logger.ErrorContextWithErr(ctx, "running storage "+name, err)
 		_ = telemetry.Notify(
 			"error",
-			"dots storage clean failed: "+err.Error(),
+			"dots storage "+name+" failed: "+err.Error(),
 			logPath,
 			telemetry.RunID(ctx),
 		)
 
-		return fmt.Errorf("load storage config: %w", err)
+		return fmt.Errorf("run storage %s: %w", name, err)
 	}
 
-	report, err := storage.Clean(ctx, cfg, clock.Now())
-	if err != nil {
-		slog.ErrorContext(ctx, "cli: runStorageClean: cleaning storage", "err", err)
-		logger.ErrorContextWithErr(ctx, "running storage cleanup", err)
-		_ = telemetry.Notify(
-			"error",
-			"dots storage clean failed: "+err.Error(),
-			logPath,
-			telemetry.RunID(ctx),
-		)
-
-		return fmt.Errorf("run storage clean: %w", err)
-	}
-
-	logger.InfoContext(
-		ctx,
-		fmt.Sprintf(
-			"storage clean removed %d temp files, %d temp dirs, and %d cache entries (%d bytes)",
-			report.TempFilesRemoved,
-			report.TempDirsRemoved,
-			report.CacheEntriesTrimed,
-			report.CacheBytesFreed,
-		),
-	)
+	logger.InfoContext(ctx, summary)
 
 	return nil
 }
 
+func runStorageClean(cmd *cobra.Command) error {
+	return runStorageJob(
+		cmd,
+		"clean",
+		func(ctx context.Context, cfg storage.Config) (string, error) {
+			report, err := storage.Clean(ctx, cfg, clock.Now())
+
+			return fmt.Sprintf(
+				"storage clean removed %d temp files, %d temp dirs, and %d cache entries (%d bytes)",
+				report.TempFilesRemoved,
+				report.TempDirsRemoved,
+				report.CacheEntriesTrimed,
+				report.CacheBytesFreed,
+			), err
+		},
+	)
+}
+
+func runStorageEvict(cmd *cobra.Command) error {
+	return runStorageJob(
+		cmd,
+		"evict",
+		func(ctx context.Context, cfg storage.Config) (string, error) {
+			report, err := storage.Evict(ctx, cfg)
+
+			return fmt.Sprintf(
+				"storage evict removed %d cache entries (%d bytes)",
+				report.CacheEntriesTrimed,
+				report.CacheBytesFreed,
+			), err
+		},
+	)
+}
+
 func runStorageSyncLinks(cmd *cobra.Command) error {
-	ctx := telemetry.WithRun(cmd.Context())
-	logger, logPath, err := openStorageLogger()
-	if err != nil {
-		return err
-	}
+	return runStorageJob(
+		cmd,
+		"sync-links",
+		func(ctx context.Context, cfg storage.Config) (string, error) {
+			target, err := storage.SyncLinks(ctx, cfg)
+			if err != nil {
+				slog.ErrorContext(ctx, "cli: runStorageSyncLinks: syncing links", "err", err)
 
-	defer func() { _ = logger.Close() }()
+				return "", fmt.Errorf("sync build-root symlink: %w", err)
+			}
 
-	cfg, err := storage.Load("")
-	if err != nil {
-		slog.ErrorContext(ctx, "cli: runStorageSyncLinks: loading config", "err", err)
-		logger.ErrorContextWithErr(ctx, "loading storage config", err)
-		_ = telemetry.Notify(
-			"error",
-			"dots storage sync-links failed: "+err.Error(),
-			logPath,
-			telemetry.RunID(ctx),
-		)
-
-		return fmt.Errorf("load storage config: %w", err)
-	}
-
-	target, err := storage.SyncLinks(ctx, cfg)
-	if err != nil {
-		slog.ErrorContext(ctx, "cli: runStorageSyncLinks: syncing links", "err", err)
-		logger.ErrorContextWithErr(ctx, "syncing build-root symlink", err)
-		_ = telemetry.Notify(
-			"error",
-			"dots storage sync-links failed: "+err.Error(),
-			logPath,
-			telemetry.RunID(ctx),
-		)
-
-		return fmt.Errorf("sync build-root symlink: %w", err)
-	}
-
-	logger.InfoContext(ctx, "build-root symlink points to "+target)
-
-	return nil
+			return "build-root symlink points to " + target, nil
+		},
+	)
 }
 
 func runStorageInstallServices(cmd *cobra.Command, dryRun bool) error {

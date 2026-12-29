@@ -224,8 +224,62 @@ func TestCleanKeepsRecentlyModifiedCachesOverCap(t *testing.T) {
 	}
 }
 
+func TestEvictTrimsOnlySizeOnlyCachesToCap(t *testing.T) {
+	now := time.Date(2026, 12, 28, 23, 0, 0, 0, time.UTC)
+	cacheRoot := t.TempDir()
+	oldestBucket := filepath.Join(cacheRoot, "cargo", "aa", "oldest")
+	middleBucket := filepath.Join(cacheRoot, "cargo", "bb", "middle")
+	newestBucket := filepath.Join(cacheRoot, "cargo", "cc", "newest")
+	otherObject := filepath.Join(cacheRoot, "go-build", "00", "object")
+
+	// Every entry is recent enough for the nightly protection window.
+	modTimes := map[string]time.Time{
+		oldestBucket: now.Add(-3 * time.Minute),
+		middleBucket: now.Add(-2 * time.Minute),
+		newestBucket: now.Add(-1 * time.Minute),
+	}
+	for bucket, modTime := range modTimes {
+		writeSparseFile(t, filepath.Join(bucket, "lib.rlib"), bytesPerGigabyte, modTime)
+
+		if err := os.Chtimes(bucket, modTime, modTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeSparseFile(t, otherObject, 4*bytesPerGigabyte, now.Add(-48*time.Hour))
+
+	cfg := Config{
+		CacheCaps: CacheCapsConfig{
+			Roots: []string{cacheRoot},
+			Rules: []CacheCapRule{
+				{Name: "cargo", MaxGB: 2, Mode: modeSubdirs, BucketDepth: 2, SizeOnly: true},
+				{Name: "go-build", MaxGB: 1, Mode: modeFiles, BucketDepth: 1},
+			},
+		},
+	}
+
+	report, err := Evict(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("Evict() error = %v", err)
+	}
+
+	if report.CacheEntriesTrimed != 1 || report.CacheBytesFreed != bytesPerGigabyte {
+		t.Errorf("Evict() report = %+v, want 1 entry and 1 GiB", report)
+	}
+
+	if _, err := os.Stat(oldestBucket); !os.IsNotExist(err) {
+		t.Errorf("expected oldest %s to be evicted, stat err = %v", oldestBucket, err)
+	}
+
+	for _, path := range []string{middleBucket, newestBucket, otherObject} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("expected %s to remain: %v", path, err)
+		}
+	}
+}
+
 func TestRenderUnitsIncludeConfiguredScheduleAndWatchPaths(t *testing.T) {
-	schedule := ScheduleConfig{CleanHour: 3, CleanMinute: 15}
+	schedule := ScheduleConfig{CleanHour: 3, CleanMinute: 15, EvictIntervalMinutes: 20}
 	plist, err := RenderLaunchdCleanPlist("/home/u/.local/bin/dots", "/home/u/Logs", schedule)
 	if err != nil {
 		t.Fatalf("RenderLaunchdCleanPlist() error = %v", err)
@@ -243,6 +297,24 @@ func TestRenderUnitsIncludeConfiguredScheduleAndWatchPaths(t *testing.T) {
 
 	if !strings.Contains(timer, "OnCalendar=*-*-* 03:15:00") {
 		t.Fatalf("unexpected systemd timer:\n%s", timer)
+	}
+
+	evictPlist, err := RenderLaunchdEvictPlist("/home/u/dots", "/home/u/Logs", schedule)
+	if err != nil {
+		t.Fatalf("RenderLaunchdEvictPlist() error = %v", err)
+	}
+
+	if !strings.Contains(evictPlist, "<integer>1200</integer>") {
+		t.Fatalf("unexpected launchd evict plist:\n%s", evictPlist)
+	}
+
+	evictTimer, err := RenderSystemdEvictTimer(schedule)
+	if err != nil {
+		t.Fatalf("RenderSystemdEvictTimer() error = %v", err)
+	}
+
+	if !strings.Contains(evictTimer, "OnUnitActiveSec=20min") {
+		t.Fatalf("unexpected systemd evict timer:\n%s", evictTimer)
 	}
 
 	pathUnit, err := RenderSystemdLinksPath([]string{"/Volumes", "/mnt"})

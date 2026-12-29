@@ -26,19 +26,25 @@ const (
 	serviceFilePerm = 0o600
 
 	launchdCleanLabel = "io.goodkind.dots-storage-clean"
+	launchdEvictLabel = "io.goodkind.dots-storage-evict"
 	launchdLinksLabel = "io.goodkind.dots-storage-links"
 
 	legacyCleanLabel = "io.goodkind.clean-scratch-tmp"
 	legacyLinksLabel = "io.goodkind.sync-build-root"
 
 	systemdCleanUnit = "dots-storage-clean"
+	systemdEvictUnit = "dots-storage-evict"
 	systemdLinksUnit = "dots-storage-links"
 
-	tmplLaunchdClean   = "templates/launchd-clean.plist.tmpl"
-	tmplLaunchdLinks   = "templates/launchd-links.plist.tmpl"
-	tmplSystemdService = "templates/systemd-unit.service.tmpl"
-	tmplSystemdTimer   = "templates/systemd-clean.timer.tmpl"
-	tmplSystemdPath    = "templates/systemd-links.path.tmpl"
+	tmplLaunchdClean      = "templates/launchd-clean.plist.tmpl"
+	tmplLaunchdEvict      = "templates/launchd-evict.plist.tmpl"
+	tmplLaunchdLinks      = "templates/launchd-links.plist.tmpl"
+	tmplSystemdService    = "templates/systemd-unit.service.tmpl"
+	tmplSystemdTimer      = "templates/systemd-clean.timer.tmpl"
+	tmplSystemdEvictTimer = "templates/systemd-evict.timer.tmpl"
+	tmplSystemdPath       = "templates/systemd-links.path.tmpl"
+
+	secondsPerMinute = 60
 )
 
 //go:embed templates/*.tmpl
@@ -50,6 +56,13 @@ type launchdCleanTemplateData struct {
 	CleanHour   int
 	CleanMinute int
 	LogPath     string
+}
+
+type launchdEvictTemplateData struct {
+	Label           string
+	DotsBinary      string
+	IntervalSeconds int
+	LogPath         string
 }
 
 type launchdLinksTemplateData struct {
@@ -71,6 +84,7 @@ type systemdPathTemplateData struct {
 
 type unitTemplateModel interface {
 	launchdCleanTemplateData |
+		launchdEvictTemplateData |
 		launchdLinksTemplateData |
 		systemdServiceTemplateData |
 		ScheduleConfig |
@@ -126,6 +140,11 @@ func installLaunchdServices(
 		return err
 	}
 
+	evictPlist, err := RenderLaunchdEvictPlist(dotsBinary, logsDir, cfg.Schedule)
+	if err != nil {
+		return err
+	}
+
 	linksPlist, err := RenderLaunchdLinksPlist(dotsBinary, logsDir, cfg.BuildRoot.WatchPaths)
 	if err != nil {
 		return err
@@ -150,8 +169,9 @@ func installLaunchdServices(
 
 	defer func() { _ = agentsRoot.Close() }()
 
-	removeLegacyLaunchdAgent(ctx, domain, agentsRoot, legacyCleanLabel)
-	removeLegacyLaunchdAgent(ctx, domain, agentsRoot, legacyLinksLabel)
+	removeLaunchdAgent(ctx, domain, agentsRoot, legacyCleanLabel)
+	removeLaunchdAgent(ctx, domain, agentsRoot, legacyLinksLabel)
+	removeLaunchdAgent(ctx, domain, agentsRoot, launchdEvictLabel)
 
 	if err := writeAndReloadLaunchdAgent(
 		ctx,
@@ -164,6 +184,19 @@ func installLaunchdServices(
 		return err
 	}
 
+	if cfg.Schedule.EvictIntervalMinutes > 0 {
+		if err := writeAndReloadLaunchdAgent(
+			ctx,
+			domain,
+			agentsRoot,
+			agentsDir,
+			launchdEvictLabel,
+			evictPlist,
+		); err != nil {
+			return err
+		}
+	}
+
 	return writeAndReloadLaunchdAgent(
 		ctx,
 		domain,
@@ -174,7 +207,7 @@ func installLaunchdServices(
 	)
 }
 
-func removeLegacyLaunchdAgent(
+func removeLaunchdAgent(
 	ctx context.Context,
 	domain string,
 	agentsRoot *os.Root,
@@ -187,7 +220,7 @@ func removeLegacyLaunchdAgent(
 
 	_ = cmdexec.Run(ctx, "launchctl", "bootout", domain+"/"+label)
 	_ = agentsRoot.Remove(fileName)
-	slog.DebugContext(ctx, "storage: removed legacy launchd agent", "label", label)
+	slog.DebugContext(ctx, "storage: removed launchd agent", "label", label)
 }
 
 func writeAndReloadLaunchdAgent(
@@ -285,7 +318,7 @@ func installSystemdServices(
 		}
 	}
 
-	reloadSystemdUserUnits(ctx)
+	reloadSystemdUserUnits(ctx, cfg.Schedule.EvictIntervalMinutes > 0)
 
 	return nil
 }
@@ -297,6 +330,16 @@ func renderAllSystemdUnits(dotsBinary string, cfg Config) (map[string]string, er
 	}
 
 	cleanTimer, err := RenderSystemdCleanTimer(cfg.Schedule)
+	if err != nil {
+		return nil, err
+	}
+
+	evictService, err := RenderSystemdService(dotsBinary, "evict", "Evict old dots build caches")
+	if err != nil {
+		return nil, err
+	}
+
+	evictTimer, err := RenderSystemdEvictTimer(cfg.Schedule)
 	if err != nil {
 		return nil, err
 	}
@@ -318,12 +361,19 @@ func renderAllSystemdUnits(dotsBinary string, cfg Config) (map[string]string, er
 	return map[string]string{
 		systemdCleanUnit + ".service": cleanService,
 		systemdCleanUnit + ".timer":   cleanTimer,
+		systemdEvictUnit + ".service": evictService,
+		systemdEvictUnit + ".timer":   evictTimer,
 		systemdLinksUnit + ".service": linksService,
 		systemdLinksUnit + ".path":    linksPath,
 	}, nil
 }
 
-func reloadSystemdUserUnits(ctx context.Context) {
+func reloadSystemdUserUnits(ctx context.Context, evictEnabled bool) {
+	evictAction := "disable"
+	if evictEnabled {
+		evictAction = "enable"
+	}
+
 	if path, err := exec.LookPath("systemctl"); err == nil && path != "" {
 		_ = cmdexec.Run(ctx, "systemctl", "--user", "daemon-reload")
 		_ = cmdexec.Run(
@@ -335,6 +385,7 @@ func reloadSystemdUserUnits(ctx context.Context) {
 			systemdCleanUnit+".timer",
 			systemdLinksUnit+".path",
 		)
+		_ = cmdexec.Run(ctx, "systemctl", "--user", evictAction, "--now", systemdEvictUnit+".timer")
 	}
 }
 
@@ -388,6 +439,34 @@ func RenderLaunchdCleanPlist(
 			CleanHour:   schedule.CleanHour,
 			CleanMinute: schedule.CleanMinute,
 			LogPath:     filepath.Join(logsDir, "dots-storage-clean.log"),
+		},
+	)
+}
+
+// RenderLaunchdEvictPlist renders the macOS LaunchAgent plist for eviction.
+//
+// The rendered plist executes `dots storage evict` at the configured interval
+// and writes logs under logsDir.
+//
+// Example:
+//
+//	plist, err := storage.RenderLaunchdEvictPlist("/bin/dots", "/tmp", sched)
+//	if err != nil {
+//	    return err
+//	}
+//	fmt.Println(plist)
+func RenderLaunchdEvictPlist(
+	dotsBinary string,
+	logsDir string,
+	schedule ScheduleConfig,
+) (string, error) {
+	return renderUnitTemplate(
+		tmplLaunchdEvict,
+		launchdEvictTemplateData{
+			Label:           launchdEvictLabel,
+			DotsBinary:      dotsBinary,
+			IntervalSeconds: schedule.EvictIntervalMinutes * secondsPerMinute,
+			LogPath:         filepath.Join(logsDir, "dots-storage-evict.log"),
 		},
 	)
 }
@@ -461,6 +540,24 @@ func RenderSystemdService(
 //	fmt.Println(timer)
 func RenderSystemdCleanTimer(schedule ScheduleConfig) (string, error) {
 	return renderUnitTemplate(tmplSystemdTimer, schedule)
+}
+
+// RenderSystemdEvictTimer renders the Linux systemd user timer for eviction.
+//
+// The rendered timer runs `dots-storage-evict.service` at the interval that
+// schedule defines.
+//
+// Example:
+//
+//	timer, err := storage.RenderSystemdEvictTimer(
+//	    storage.ScheduleConfig{EvictIntervalMinutes: 15},
+//	)
+//	if err != nil {
+//	    return err
+//	}
+//	fmt.Println(timer)
+func RenderSystemdEvictTimer(schedule ScheduleConfig) (string, error) {
+	return renderUnitTemplate(tmplSystemdEvictTimer, schedule)
 }
 
 // RenderSystemdLinksPath renders the Linux systemd user path unit for mounts.

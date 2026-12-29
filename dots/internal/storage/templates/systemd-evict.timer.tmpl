@@ -1,0 +1,9 @@
+[Unit]
+Description=Evict old dots build caches
+
+[Timer]
+OnActiveSec={{.EvictIntervalMinutes}}min
+OnUnitActiveSec={{.EvictIntervalMinutes}}min
+
+[Install]
+WantedBy=timers.target

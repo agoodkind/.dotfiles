@@ -61,12 +61,18 @@ type CacheCapRule struct {
 	MaxGB       int64  `toml:"max_gb"`
 	Mode        string `toml:"mode"`
 	BucketDepth int    `toml:"bucket_depth"`
+	// SizeOnly evicts the least recently modified entries by size alone, without
+	// protecting recent entries. Eviction can break a running build.
+	SizeOnly bool `toml:"size_only"`
 }
 
-// ScheduleConfig sets the local wall-clock time for nightly cleanup.
+// ScheduleConfig sets the nightly cleanup time and the cache eviction interval.
 type ScheduleConfig struct {
 	CleanHour   int `toml:"clean_hour"`
 	CleanMinute int `toml:"clean_minute"`
+	// EvictIntervalMinutes sets the minutes between eviction runs for size_only
+	// rules. Zero disables the eviction job and leaves them to nightly cleanup.
+	EvictIntervalMinutes int `toml:"evict_interval_minutes"`
 }
 
 // DefaultConfigPath resolves the default XDG path for storage.toml.

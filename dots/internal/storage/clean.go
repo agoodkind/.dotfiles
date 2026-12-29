@@ -47,7 +47,8 @@ type cacheEntry struct {
 // Clean evaluates each mounted temporary root against max_age_days relative to
 // now, then trims the oldest entries in each cache directory exceeding max_gb.
 // Clean keeps cache entries modified within cacheProtectionWindow of now, even
-// when the cache directory still exceeds max_gb.
+// when the cache directory still exceeds max_gb. Rules that set size_only do
+// not protect recent entries.
 //
 // Example:
 //
@@ -68,15 +69,58 @@ func Clean(ctx context.Context, cfg Config, now time.Time) (CleanReport, error) 
 		}
 	}
 
-	protectedSince := now.Add(-cacheProtectionWindow)
+	err := enforceCacheRules(
+		ctx,
+		cfg.CacheCaps.Roots,
+		cfg.CacheCaps.Rules,
+		now.Add(-cacheProtectionWindow),
+		&report,
+	)
 
-	for _, cacheRoot := range cfg.CacheCaps.Roots {
+	return report, err
+}
+
+// Evict enforces the size cap of every cache rule that sets size_only.
+//
+// Evict deletes the least recently modified entries until each cache directory
+// fits within max_gb. It does not change temporary files or other caches.
+//
+// Example:
+//
+//	report, err := storage.Evict(ctx, cfg)
+//	if err != nil {
+//	    return err
+//	}
+//	fmt.Printf("freed %d bytes\n", report.CacheBytesFreed)
+func Evict(ctx context.Context, cfg Config) (CleanReport, error) {
+	var report CleanReport
+	var rules []CacheCapRule
+
+	for _, rule := range cfg.CacheCaps.Rules {
+		if rule.SizeOnly {
+			rules = append(rules, rule)
+		}
+	}
+
+	err := enforceCacheRules(ctx, cfg.CacheCaps.Roots, rules, time.Time{}, &report)
+
+	return report, err
+}
+
+func enforceCacheRules(
+	ctx context.Context,
+	cacheRoots []string,
+	rules []CacheCapRule,
+	protectedSince time.Time,
+	report *CleanReport,
+) error {
+	for _, cacheRoot := range cacheRoots {
 		info, err := os.Stat(cacheRoot)
 		if err != nil || !info.IsDir() {
 			continue
 		}
 
-		for _, rule := range cfg.CacheCaps.Rules {
+		for _, rule := range rules {
 			trimmed, freed, err := enforceCacheRule(
 				ctx,
 				filepath.Join(cacheRoot, rule.Name),
@@ -84,7 +128,7 @@ func Clean(ctx context.Context, cfg Config, now time.Time) (CleanReport, error) 
 				protectedSince,
 			)
 			if err != nil {
-				return report, err
+				return err
 			}
 
 			report.CacheEntriesTrimed += trimmed
@@ -92,7 +136,7 @@ func Clean(ctx context.Context, cfg Config, now time.Time) (CleanReport, error) 
 		}
 	}
 
-	return report, nil
+	return nil
 }
 
 func pruneTempRoot(ctx context.Context, tempRoot string, cutoff time.Time) (int, int) {
@@ -251,7 +295,19 @@ func enforceCacheRule(
 		},
 	)
 
-	trimmed, freed := trimOldestEntries(ctx, entries, totalBytes, limitBytes, protectedSince)
+	if !rule.SizeOnly {
+		firstProtected := slices.IndexFunc(
+			entries,
+			func(entry cacheEntry) bool {
+				return !entry.modTime.Before(protectedSince)
+			},
+		)
+		if firstProtected >= 0 {
+			entries = entries[:firstProtected]
+		}
+	}
+
+	trimmed, freed := trimOldestEntries(ctx, entries, totalBytes, limitBytes)
 	if rule.Mode == modeSubdirs && rule.BucketDepth > minBucketDepthOne {
 		removeEmptyDirectChildren(ctx, cacheDir)
 	}
@@ -429,13 +485,12 @@ func trimOldestEntries(
 	entries []cacheEntry,
 	totalBytes int64,
 	limitBytes int64,
-	protectedSince time.Time,
 ) (int, int64) {
 	trimmed := 0
 	var freed int64
 
 	for _, entry := range entries {
-		if totalBytes <= limitBytes || !entry.modTime.Before(protectedSince) {
+		if totalBytes <= limitBytes {
 			break
 		}
 
