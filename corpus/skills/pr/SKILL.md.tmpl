@@ -181,6 +181,7 @@ Choose a visual when it helps reviewers answer a specific question and place it 
 - Attach both before-and-after screenshots and recordings by default for every user-visible, CLI, TUI, or UI change. Do not replace real captures with prose-only tables, custom HTML report pages, or a single format. Follow Step 7 for attachments and include relevant behavior, environment, and descriptive alt text.
 - Record terminal, CLI, and TUI changes by running the real built binary in a plain, unadorned terminal without decorative frames or overlays (for example, using VHS with `env -u NO_COLOR`, omitting `WindowBar`, and setting `Padding`, `Margin`, and `BorderRadius` to `0`, or recording a real terminal window).
 - Capture GUI, desktop, and browser changes with real window screenshots and screen recordings of the running application.
+- Prefer placing before-and-after demos in side-by-side tables with screenshots first and recordings below them. Trim every recording to the exact behavior reviewers need to inspect, cutting startup, setup, and idle waits.
 
 Keep the surrounding PR description concise and scannable so reviewers can grasp the problem and change in one pass. Present independent effects in a short list. Keep essential instructions, primary before-and-after screenshots, primary recordings, and core verification results visible inline. Use `<details>` only for secondary edge cases after the primary proof appears inline. Never hide the main feature demo or every screenshot and recording inside `<details>`. Omit visuals that repeat nearby prose, duplicate another visual, or list files and symbols reviewers can inspect in a diff.
 
@@ -219,17 +220,27 @@ Keep the surrounding PR description concise and scannable so reviewers can grasp
 >
 > Identical prompts ran in the installed `examplectl` `2.4.0` release and this PR build against a live model and the real desktop MCP server:
 >
-> | Before (installed `2.4.0`) | After (PR build) |
-> | --- | --- |
-> | ![Installed examplectl reports sender rejected](./before.png) | ![PR build returns the active browser window text](./after.png) |
+> <table>
+> <tr><th>Before (installed <code>2.4.0</code>)</th><th>After (PR build)</th></tr>
+> <tr><td>
 >
-> Before the fix, the live session rejects the desktop tool call.
+> ![Installed examplectl reports sender rejected](./before.png)
+>
+> </td><td>
+>
+> ![PR build returns the active browser window text](./after.png)
+>
+> </td></tr>
+> <tr><td>
 >
 > ![](./before.mp4)
 >
-> With the fix, the live session authenticates and returns the browser window text.
+> </td><td>
 >
 > ![](./after.mp4)
+>
+> </td></tr>
+> </table>
 >
 > <details>
 > <summary>Secondary edge case: disconnected host recovery</summary>
@@ -275,7 +286,7 @@ If an upload fails, follow the attachment recovery instructions below. Report ot
 
 GitHub CLI uploads local images and videos with `--attach`. The repository requires push access for uploads. Other file types are not supported by this flag.
 
-1. Select media that demonstrates the reviewed behavior by capturing paired before-and-after screenshots and recordings from the real application (for example, using plain VHS or a real terminal window for CLI and TUI changes). Place the primary before-and-after table and recordings inline outside `<details>`.
+1. Select media that demonstrates the reviewed behavior by capturing paired before-and-after screenshots and recordings from the real application (for example, using plain VHS or a real terminal window for CLI and TUI changes). Trim each video to the exact interaction under review, put screenshots before recordings, and prefer side-by-side tables inline outside `<details>`.
 2. Write the PR body or comment to a Markdown file. Reference each local image with meaningful alt text. Put each video reference alone in its paragraph:
 
    ```markdown

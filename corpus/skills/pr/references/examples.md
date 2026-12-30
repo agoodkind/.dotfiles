@@ -440,17 +440,27 @@ This PR starts recognized desktop tools with the signed app server and verifies 
 
 Identical prompts ran in the installed `examplectl` `2.4.0` release and this PR build against a live model and the real desktop MCP server:
 
-| Before (installed `2.4.0`) | After (PR build) |
-| --- | --- |
-| ![Installed examplectl reports sender rejected](./desktop-before.png) | ![PR build returns browser window text and screenshot](./desktop-after.png) |
+<table>
+<tr><th>Before (installed <code>2.4.0</code>)</th><th>After (PR build)</th></tr>
+<tr><td>
 
-Before the fix, the live session fails authentication on the desktop tool call.
+![Installed examplectl reports sender rejected](./desktop-before.png)
+
+</td><td>
+
+![PR build returns browser window text and screenshot](./desktop-after.png)
+
+</td></tr>
+<tr><td>
 
 ![](./desktop-before.mp4)
 
-With the fix, the live session authenticates and returns the browser window text.
+</td><td>
 
 ![](./desktop-after.mp4)
+
+</td></tr>
+</table>
 
 <details>
 <summary>Secondary edge cases: disconnected host and unsigned executable</summary>
