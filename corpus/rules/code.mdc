@@ -19,8 +19,6 @@ Let a missing required input, file, or dependency fail loudly with a clear, conc
 
 ## Subagents
 
-Prefer fast Composer-based subagents for independent, bounded slices of work (search, exploration, isolated edits).
-
 Give each subagent a detailed, narrow prompt with concrete paths, the exact question or change, and the shape of the answer you need. DO NOT NARRATE THE USER's CONVERSATION. DO NOT MENTION ANYTHING UNRELATED TO THE DIRECT TASK AT HAND.
 
 ## Ruby
