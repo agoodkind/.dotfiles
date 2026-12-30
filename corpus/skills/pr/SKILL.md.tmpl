@@ -15,7 +15,7 @@ Apply the prose and reference guidance when creating or revising a pull request.
 
 Use this workflow when the user asks to create, update, reword, or review a pull request description. Follow the steps in order. Do not skip the existing-PR check unless the user explicitly asks for a drafting-only exercise.
 
-Follow {{.Rule "git"}} for fetches, remote-tracking comparisons, signed commits, staging, and pushes. Apply {{.Rule "writing"}} to every title, body, and final message. Use {{.Skill "split-to-prs"}} for any multi-PR split or stack decision.
+Follow {{.Rule "git"}} for fetches, remote-tracking comparisons, signed commits, staging, and pushes. Follow {{.Skill "verification-before-completion"}} before claiming a change works or attaching proof. Apply {{.Rule "writing"}} to every title, body, and final message. Use {{.Skill "split-to-prs"}} for any multi-PR split or stack decision.
 
 If the user asked to merge, land, or ship, stop and follow {{.Skill "babysit"}}.
 
@@ -159,9 +159,11 @@ When several feature flags control a rollout, use a table to show activation ord
 
 Include `### Testing` or `### Validation` only for meaningful checks someone completed. Use past tense to explain who performed each check, where it ran, what they did, and what they observed. Use first person for personal observations or identify a specific actor, such as QA or a CI job. Keep outstanding requests under a separate heading such as `### Reviewer checks`.
 
+Before creating or updating a PR with user-visible, CLI, TUI, GUI, or integration changes, exercise the real built application against real services (including real MCP servers, real model turns, and real instances when the change affects them). Compare the base or installed build against the PR build on identical inputs whenever the PR fixes a defect or changes existing behavior.
+
 Link directly to supporting CI jobs, environments, recordings, or artifacts when available. Include a baseline, units, and relevant test conditions for measurements. Distinguish observed results from expectations, and label illustrative data or mockups.
 
-Relevant evidence can include command output, simulator results, deployed checks, smoke tests, screenshots, or recordings. Unit tests alone, linting, formatting, static checks, and source searches do not qualify. Ask before including a check if its relevance remains unclear. Mention missing verification only when it materially affects review risk.
+Relevant evidence can include live sessions of the real application, command output, simulator results, deployed checks, smoke tests, screenshots, or recordings. Unit tests alone, linting, formatting, static checks, source searches, mock fixtures, replay harnesses, and standalone test clients do not qualify as live proof. Never record a unit-test runner or a custom test client in place of running the real interface. If a technical constraint prevents live capture, still test the real application directly, state the exact blocker, and label any fallback capture honestly. Ask before including a check if its relevance remains unclear. Mention missing verification only when it materially affects review risk.
 
 ### Link supporting evidence
 
@@ -176,9 +178,11 @@ Choose a visual when it helps reviewers answer a specific question and place it 
 - Use Mermaid for dependencies, decisions, or sequences of operations.
 - Use before-and-after tables for changes in behavior, configuration, or measurements. Keep inputs consistent across comparisons, and put concrete material values, outputs, commands, or measurements in cells rather than prose sentences unless prose itself is the subject of the change.
 - Show representative payloads, configuration diffs, or terminal output when reviewers need to inspect exact values.
-- Use screenshots or recordings for visible changes. Follow Step 7 for attachments and include relevant behavior, environment, and descriptive alt text.
+- Attach both before-and-after screenshots and recordings by default for every user-visible, CLI, TUI, or UI change. Do not replace real captures with prose-only tables, custom HTML report pages, or a single format. Follow Step 7 for attachments and include relevant behavior, environment, and descriptive alt text.
+- Record terminal, CLI, and TUI changes by running the real built binary in a plain, unadorned terminal without decorative frames or overlays (for example, using VHS with `env -u NO_COLOR`, omitting `WindowBar`, and setting `Padding`, `Margin`, and `BorderRadius` to `0`, or recording a real terminal window).
+- Capture GUI, desktop, and browser changes with real window screenshots and screen recordings of the running application.
 
-Keep the surrounding PR description concise and scannable so reviewers can grasp the problem and change in one pass. Present independent effects in a short list. Keep essential instructions visible and use collapsible sections for lengthy supporting output. Omit visuals that repeat nearby prose, duplicate another visual, or list files and symbols reviewers can inspect in a diff.
+Keep the surrounding PR description concise and scannable so reviewers can grasp the problem and change in one pass. Present independent effects in a short list. Keep essential instructions, primary before-and-after screenshots, primary recordings, and core verification results visible inline. Use `<details>` only for secondary edge cases after the primary proof appears inline. Never hide the main feature demo or every screenshot and recording inside `<details>`. Omit visuals that repeat nearby prose, duplicate another visual, or list files and symbols reviewers can inspect in a diff.
 
 **Bad (prose sentences repeating nearby text):**
 
@@ -193,6 +197,50 @@ Keep the surrounding PR description concise and scannable so reviewers can grasp
 | --- | --- | --- | --- |
 | `pmtu-probe` | Probe IPv6 addresses | `2001:db8:1::2` / `2001:db8:2::2` (shared with UDP) | `2001:db8:1::3` / `2001:db8:2::3` (dedicated) |
 | `mac-rotate` | Rotated port MAC (pass 1 / pass 2) | `00:00:5e:00:53:22` / `00:00:5e:00:53:22` | `00:00:5e:00:53:22` / `00:00:5e:00:53:23` |
+
+**Bad (test client instead of the real interface, and all proof collapsed inside `<details>`):**
+
+> ### Validation
+>
+> Helper script calling the MCP daemon directly:
+>
+> <details>
+> <summary>Desktop tool</summary>
+>
+> ![Test client output](./helper-script.png)
+>
+> ![](./helper-script.mp4)
+>
+> </details>
+
+**Good (live before-and-after proof inline, `<details>` only for a secondary edge case):**
+
+> ### Demo
+>
+> Identical prompts ran in the installed `examplectl` `2.4.0` release and this PR build against a live model and the real desktop MCP server:
+>
+> | Before (installed `2.4.0`) | After (PR build) |
+> | --- | --- |
+> | ![Installed examplectl reports sender rejected](./before.png) | ![PR build returns the active browser window text](./after.png) |
+>
+> Before the fix, the live session rejects the desktop tool call.
+>
+> ![](./before.mp4)
+>
+> With the fix, the live session authenticates and returns the browser window text.
+>
+> ![](./after.mp4)
+>
+> <details>
+> <summary>Secondary edge case: disconnected host recovery</summary>
+>
+> Stopping the desktop host reports a closed connection on the next call while a new chat connects cleanly.
+>
+> ![Closed connection error and clean recovery in a new chat](./disconnect.png)
+>
+> ![](./disconnect.mp4)
+>
+> </details>
 
 ## Examples
 
@@ -227,7 +275,7 @@ If an upload fails, follow the attachment recovery instructions below. Report ot
 
 GitHub CLI uploads local images and videos with `--attach`. The repository requires push access for uploads. Other file types are not supported by this flag.
 
-1. Select media that demonstrates the reviewed behavior. Use a before/after table when the comparison helps review.
+1. Select media that demonstrates the reviewed behavior by capturing paired before-and-after screenshots and recordings from the real application (for example, using plain VHS or a real terminal window for CLI and TUI changes). Place the primary before-and-after table and recordings inline outside `<details>`.
 2. Write the PR body or comment to a Markdown file. Reference each local image with meaningful alt text. Put each video reference alone in its paragraph:
 
    ```markdown

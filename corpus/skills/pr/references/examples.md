@@ -420,3 +420,85 @@ Reviewers can verify requirements, design decisions, and implementation dependen
 | [Account update event schema](https://example.com/schemas/account-updated) | Specifies which fields identify changes to email preferences. |
 | [PR #318](https://example.com/pull/318) | Introduces `account.updated` events that downstream applications consume. |
 ```
+
+### Live terminal and integration proof (Good and Bad)
+
+**Good (real built binary, live services, inline before-and-after screenshots and recordings, `<details>` only for secondary edge cases):**
+
+```markdown
+Title: Fix sender authentication for local desktop tools in `examplectl`
+
+### Problem
+
+The desktop MCP server rejects direct tool calls from `examplectl` because the direct launch path omits the signed app server handshake.
+
+### Changes
+
+This PR starts recognized desktop tools with the signed app server and verifies both executable signatures before launch.
+
+### Demo
+
+Identical prompts ran in the installed `examplectl` `2.4.0` release and this PR build against a live model and the real desktop MCP server:
+
+| Before (installed `2.4.0`) | After (PR build) |
+| --- | --- |
+| ![Installed examplectl reports sender rejected](./desktop-before.png) | ![PR build returns browser window text and screenshot](./desktop-after.png) |
+
+Before the fix, the live session fails authentication on the desktop tool call.
+
+![](./desktop-before.mp4)
+
+With the fix, the live session authenticates and returns the browser window text.
+
+![](./desktop-after.mp4)
+
+<details>
+<summary>Secondary edge cases: disconnected host and unsigned executable</summary>
+
+Stopping the desktop host reports a closed connection without spawning a replacement host, and an unsigned executable fails signature verification before launch.
+
+| Disconnected host | Unsigned executable |
+| --- | --- |
+| ![Closed connection error without restart](./edge-disconnect.png) | ![Signature check rejects unsigned executable](./edge-signature.png) |
+
+![](./edge-cases.mp4)
+
+</details>
+```
+
+**Bad (recording a standalone test client or unit-test runner instead of the real application):**
+
+```markdown
+### Validation
+
+A helper script called the local MCP daemon and `go test ./...` passed all 319 tests.
+
+![](./unit-tests.mp4)
+```
+
+**Bad (hiding all primary proof inside `<details>` blocks):**
+
+```markdown
+### Validation
+
+<details>
+<summary>Desktop tool</summary>
+
+![PR build succeeds](./desktop-after.png)
+
+![](./desktop-after.mp4)
+
+</details>
+```
+
+**Bad (substituting a custom HTML report or text-only table for before-and-after screenshots and recordings):**
+
+```markdown
+### Demo
+
+An HTML summary page displays terminal output from the PR build:
+
+| Check | Result |
+| --- | --- |
+| Desktop tool | Passed |
+```
