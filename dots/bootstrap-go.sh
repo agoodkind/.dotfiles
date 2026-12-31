@@ -49,7 +49,8 @@ install_dots_release() (
     curl -fsSL --retry 2 --connect-timeout "${DOTS_DOWNLOAD_CONNECT_TIMEOUT:-20}" \
         --max-time "${DOTS_DOWNLOAD_MAX_TIME:-600}" -o "$staging/install.sh" \
         https://raw.githubusercontent.com/agoodkind/go-makefile/main/install.sh
-    bash "$staging/install.sh" --repo agoodkind/.dotfiles --binary dots --bin-dir "$staging" >&2
+    bash "$staging/install.sh" --repo agoodkind/.dotfiles --binary dots \
+        --darwin-image dots --bin-dir "$staging" >&2
     if [[ "$OSTYPE" == darwin* ]]; then
         codesign --verify --strict "$staging/dots"
     fi

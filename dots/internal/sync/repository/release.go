@@ -192,6 +192,7 @@ func installRelease(
 	var option selfupdate.Options
 	option.Config.Repo = "agoodkind/.dotfiles"
 	option.Config.Binary = "dots"
+	option.Config.DarwinImage = option.Config.Binary
 	option.Config.ValidateArgs = []string{"version"}
 	option.Config.ValidateMatch = "dots " + tag
 	option.ExpectedCommit = target.Hash.String()

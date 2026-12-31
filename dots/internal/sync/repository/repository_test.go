@@ -207,6 +207,7 @@ func TestUpdateRepoOnlyAppliesVerifiedReleases(t *testing.T) {
 		option := request.Options[0]
 		if request.Version != "" || request.Channel != selfupdate.ReleaseChannelRolling ||
 			option.ExpectedCommit != strings.TrimSpace(released) ||
+			option.Config.DarwinImage != "dots" ||
 			option.Config.ValidateMatch != "dots "+releaseTag {
 			t.Fatalf("wrong release request: %+v", request)
 		}

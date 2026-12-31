@@ -15,7 +15,7 @@ require (
 	golang.org/x/sys v0.51.0
 	golang.org/x/term v0.49.0
 	goodkind.io/gklog v0.5.1
-	goodkind.io/go-makefile v0.1.2-0.20261227074345-d6f3e7c5a77d
+	goodkind.io/go-makefile v0.1.2-0.20261231221324-2806b872b37b
 )
 
 require (
