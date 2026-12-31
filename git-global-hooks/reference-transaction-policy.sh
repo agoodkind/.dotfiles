@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-updates_file="$(mktemp)"
+updates_file="$(mktemp "${TMPDIR:-/tmp}/reference-transaction.XXXXXX")"
 cleanup() {
     rm -f "$updates_file"
 }
