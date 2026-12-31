@@ -72,23 +72,6 @@ type copilotRuleFrontmatter struct {
 	ApplyTo     string `yaml:"applyTo,omitempty"`
 }
 
-// ParseRuleSource reads neutral corpus rule metadata and body from file content.
-func ParseRuleSource(content string) (RuleSource, error) {
-	if !strings.HasPrefix(content, "---\n") {
-		return emptyRuleSource(content), nil
-	}
-
-	endMarker := "\n---\n"
-	frontmatterEnd := strings.Index(content[4:], endMarker)
-	if frontmatterEnd == -1 {
-		return emptyRuleSource(""), fmt.Errorf("rule source front matter missing closing delimiter")
-	}
-
-	bodyStart := 4 + frontmatterEnd + len(endMarker)
-
-	return parseRuleYAML(content[4:4+frontmatterEnd], content[bodyStart:])
-}
-
 // ParseRuleMetadata reads rule metadata from meta.yaml and the Markdown body
 // from RULE.md.
 //

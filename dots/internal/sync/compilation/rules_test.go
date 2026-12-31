@@ -62,11 +62,13 @@ func frontmatterStringSliceField(t *testing.T, content string, key string) []str
 	return values
 }
 
-func TestParseRuleSourceNeutralSchema(t *testing.T) {
-	content := "---\ndescription: Writing rules\napplies_to:\n  - \"*.md\"\n  - \"*.txt\"\nalways: false\n---\n\nBody text\n"
-	rule, err := ParseRuleSource(content)
+func TestParseRuleMetadataNeutralSchema(t *testing.T) {
+	rule, err := ParseRuleMetadata(
+		"description: Writing rules\napplies_to:\n  - \"*.md\"\n  - \"*.txt\"\nalways: false\n",
+		"\nBody text\n",
+	)
 	if err != nil {
-		t.Fatalf("ParseRuleSource: %v", err)
+		t.Fatalf("ParseRuleMetadata: %v", err)
 	}
 
 	if rule.Description != "Writing rules" {
@@ -86,11 +88,13 @@ func TestParseRuleSourceNeutralSchema(t *testing.T) {
 	}
 }
 
-func TestParseRuleSourceLegacyCursorFields(t *testing.T) {
-	content := "---\ndescription: Legacy\nalwaysApply: true\nglobs: \"**/*\"\n---\n\nLegacy body\n"
-	rule, err := ParseRuleSource(content)
+func TestParseRuleMetadataLegacyCursorFields(t *testing.T) {
+	rule, err := ParseRuleMetadata(
+		"description: Legacy\nalwaysApply: true\nglobs: \"**/*\"\n",
+		"\nLegacy body\n",
+	)
 	if err != nil {
-		t.Fatalf("ParseRuleSource: %v", err)
+		t.Fatalf("ParseRuleMetadata: %v", err)
 	}
 
 	if !rule.Always {
@@ -289,17 +293,6 @@ func TestRenderRuleFilesTargetFrontmatter(t *testing.T) {
 
 	if strings.Contains(string(global), "paths:") {
 		t.Errorf("claude global rule should omit paths front matter:\n%s", string(global))
-	}
-}
-
-func TestParseRuleSourceUnclosedFrontmatter(t *testing.T) {
-	_, err := ParseRuleSource("---\ndescription: Broken\n")
-	if err == nil {
-		t.Fatal("expected error for unclosed front matter")
-	}
-
-	if !strings.Contains(err.Error(), "missing closing delimiter") {
-		t.Fatalf("ParseRuleSource error = %v, want missing closing delimiter", err)
 	}
 }
 
