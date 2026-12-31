@@ -22,13 +22,7 @@ If a file header in a repo's source files list the file creators name, use `git 
 
 - State what changed and name the affected file, function, or system. Omit the reason, benefit, result, and purpose.
 
-## Examples
-
-- `Remove unused import in auth middleware`
-- `Add amount validation to silver processor`
-- `Add retry mechanism for failed requests`
-- `Update syslog_message field in unbound Logstash filter`
-- `Add Gemfile.lock, VSCode extensions, and settings configuration`
+REQUIRED: Read {{.SkillFile "commit" "references/examples.md"}} in full before writing any commit message.
 
 # Checkout safety
 
@@ -51,7 +45,7 @@ PLEASE CLEAN UP AFTER EVERY SINGLE OPERATION.
 
 # Pull request creation and updates
 
-Read {{.Skill "pr"}} and its `references/examples.md` file in full before creating or updating a pull request.
+REQUIRED: Read {{.Skill "pr"}} and {{.SkillFile "pr" "references/examples.md"}} in full before creating or updating a pull request.
 
 # Stacked pull requests
 

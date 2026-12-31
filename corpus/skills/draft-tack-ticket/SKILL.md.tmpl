@@ -5,6 +5,8 @@ description: Run the /draft-tack-ticket command workflow from the dotfiles agent
 
 # Draft Tack Work Item
 
+REQUIRED: Read [references/examples.md](references/examples.md) in full before drafting any Tack work item.
+
 Draft a Tack ticket with the Tack MCP. Read
 `tack_getting_started` once per session before any other Tack
 tool, then use the tools and inputs that guide names for each step below.
@@ -26,14 +28,6 @@ Write the name and description to the `make-readable` standard.
 - Use bullets only when bullets make the description easier to scan.
 - If a bullet is a sentence, it must still be a complete sentence.
 
-**Bad** (fragments):
-
-> Short terse. Saying something.
-
-**Good** (short but complete):
-
-> Coordinate with Acme Inc. to verify the Accounting events populate in relative order.
-
 Brief means fewer sentences. Brief does not mean broken sentences.
 
 ## Links
@@ -45,14 +39,6 @@ epic scope input from `tack_getting_started`. Related Tack tickets use the
 relationship tool from that guide after creation. Do not embed relationship
 metadata in the description body.
 
-Example:
-
-> Move both `rate_limit.v1.yaml` and `rate_limit.v2.yaml` from `gateway/` to
-> `edge_config/` per Alex's request. Remove the v1 file after the freeze ends.
->
-> Design doc: [link]
-> Related PR: [link]
-
 Do not create a ticket without at least one supporting link unless the user
 opts out.
 
@@ -62,26 +48,13 @@ opts out.
 | Epic | Parent or epic scope on create |
 | Blocks, relates, duplicates, other Tack tickets | Relationship tool after creation |
 
-**Bad** (relationship metadata in the body):
-
-```
-Epic: XYZ
-Relates: ZYA
-Blocks: ABC
-```
-
-**Good** (ticket reference in prose when it reads naturally):
-
-> After the work in PROJ-65, migrate the remaining rate limit files from
-> `gateway/` to `edge_config/`.
-
 ## Description shape
 
 Body structure and detail level are guidelines. They are not strict templates.
 
 Use context to choose the shape of the description. Look at the conversation,
 sibling tickets, the type of work, and how much orientation the assignee needs.
-The examples below are common patterns. Adapt them or combine them when the
+The patterns in [references/examples.md](references/examples.md) are common shapes. Adapt them or combine them when the
 situation calls for something different.
 
 ## Task (default)
@@ -94,19 +67,7 @@ implementation steps.
 Match the `[Prefix]` naming convention from sibling tickets under the same
 parent epic.
 
-When work splits into multiple Tasks, ask which naming style fits.
-
-**Repo-scoped** names work when the task maps to specific repos or layers:
-
-- `[Prefix] [Web] Do X`
-- `[Prefix] [API] Do Y`
-- `[Prefix] [sample-web-assets] Add assets for Z`
-
-**General** names work when the task is cross-cutting or not tied to one repo:
-
-- `[Prefix] Do X`
-- `[Prefix] Investigate Y`
-- `[Prefix] Create Z in the docs site`
+When work splits into multiple Tasks, ask which naming style fits (repo-scoped names when tasks map to specific repos or layers, or general names when tasks are cross-cutting).
 
 ## Bug
 
@@ -133,36 +94,15 @@ one shape.
 Use a few complete sentences. Bullets are fine when each bullet is a full
 sentence. This pattern fits small, obvious tasks.
 
-Example:
-
-> - Coordinate with Docs on the changelog event timing.
-> - Verify the changelog event populates correctly before the freeze.
-
 ### Standard
 
 Use a short paragraph of prose with external links. This pattern fits most work.
-
-See the example in the Links section above.
 
 ### Detailed
 
 Use sections such as Context and What needs to happen. This pattern fits
 cross-team work or work that needs significant orientation. External links may
 appear at the end of the description or inline where they read naturally.
-
-Example:
-
-> ## Context
-> This work unblocks the rollout because the rate limit files still live under
-> `gateway/`.
->
-> ## What needs to happen
-> 1. Move `rate_limit.v1.yaml` to `edge_config/`.
-> 2. Move `rate_limit.v2.yaml` to `edge_config/`.
-> 3. Remove the v1 file after the freeze ends.
->
-> Design doc: [link]
-> Related PR: [link]
 
 ## Rules
 

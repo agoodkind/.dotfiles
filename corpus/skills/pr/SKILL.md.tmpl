@@ -7,7 +7,7 @@ description: YOU MUST USE THIS WHENEVER CREATING OR UPDATING A PULL REQUEST. App
 
 YOU MUST USE THIS SKILL WHEN CREATING OR UPDATING A PULL REQUEST.
 
-REQUIRED: Read [references/examples.md](references/examples.md) in full before drafting any pull request.
+REQUIRED: Read [references/examples.md](references/examples.md) and [references/style-examples.md](references/style-examples.md) in full before drafting any pull request.
 
 REQUIRED: Lead with the goal, explain what already works, then say exactly what the PR adds and when it takes effect.
 
@@ -99,13 +99,6 @@ Include implementation details in the title when reviewers already understand th
 
 Reviewers familiar with the issue should recognize the PR from its title alone. Other reviewers should still understand what the PR addresses.
 
-| Too broad or focused on implementation | Title reviewers can recognize |
-| --- | --- |
-| [ACME-241] Update form state handling | [ACME-241] Fix lost profile edits after failed saves |
-| Add pagination to order exports | Fix missing orders in CSV exports over 100 rows |
-| Fix warehouse outage | Fix missing orders in CSV exports over 100 rows |
-| Add a backorder flag | Let customers backorder products at participating stores |
-
 ## Step 5: Draft a PR Description
 
 Write for a lightly technical reviewer who may lack prior context. Apply {{.Rule "writing"}} to every title and description.
@@ -126,24 +119,6 @@ Read each opening sentence under `Problem` or `New feature` on its own. It must 
 Follow Apple Human Interface Guidelines for clear, accessible language. Use familiar terms and active verbs, keep related ideas together, and cut repetition. Avoid starting sentences with a definite article followed by a component or artifact name. Rewrite whole sentences to preserve natural grammar.
 
 Whenever a PR depends on a specialized kernel, protocol, infrastructure, or domain concept, explain it in plain English before relying on it: define what the term is, state the underlying constraint or conflict, and connect it directly to the affected system. Do not list file paths, line counts, function names, commit hashes, or raw tokens in a PR description; reviewers already have the diff for those details.
-
-**Bad:**
-
-> ### Changes
-> - `pkg/net/tc_linux.go` (+54/-6): updates `ensureHook()` to call `netlink.QdiscDel(q)` when `q.Type() == "ingress"` before calling `netlink.QdiscAdd(&netlink.Clsact{QdiscAttrs: attrs})` on `HANDLE_CLSACT` (`0xffff0000`).
-> - `pkg/net/tc_linux_test.go` (+118/-0): adds `TestEnsureHookReplacesIngress` and `TestEnsureHookHandlesEEXIST`.
-
-**Good:**
-
-> Title: Replace conflicting `ingress` hooks with `clsact` before attaching packet filters
->
-> ### Problem
->
-> Linux network ports allow only one traffic-control hook in the `ingress`/`clsact` slot: the older `ingress` hook inspects incoming packets only, while `clsact` supports both incoming and outgoing packet programs. On the gateway, the switch attaches `ingress` for hardware offload, so Linux rejects `clsact` with a file-exists error when the daemon tries to attach its outgoing translation program.
->
-> ### Changes
->
-> This PR removes any conflicting `ingress` hook and installs `clsact` before attaching the outgoing translation program, allowing both incoming hardware offload and outgoing packet translation to run on the same port.
 
 Explain system behavior and leave line-by-line implementation details in code review. When a tradeoff matters, explain which requirement led to it and how it affects users or operators. Include relevant decisions about retiring a system, changing an authoritative data source, or adopting a new API contract. Add `Impact` or `Demo` only when it contributes distinct information.
 
@@ -185,77 +160,9 @@ Choose a visual when it helps reviewers answer a specific question and place it 
 
 Keep the surrounding PR description concise and scannable so reviewers can grasp the problem and change in one pass. Present independent effects in a short list. Keep essential instructions, primary before-and-after screenshots, primary recordings, and core verification results visible inline. Use `<details>` only for secondary edge cases after the primary proof appears inline. Never hide the main feature demo or every screenshot and recording inside `<details>`. Omit visuals that repeat nearby prose, duplicate another visual, or list files and symbols reviewers can inspect in a diff.
 
-**Bad (prose sentences repeating nearby text):**
-
-| Scenario | Before | After |
-| --- | --- | --- |
-| Probe traffic during load test | The probe shares addresses with load traffic and shrinks the cached MTU, causing local send errors. | The probe uses separate addresses so load traffic continues running without send errors. |
-| Second pass address rotation | The port keeps the previous rotated hardware address, so the second pass does not refresh the table. | The runner switches to a new hardware address on each pass so both passes refresh the table. |
-
-**Good (concrete material values):**
-
-| Test | Setting | Before | After |
-| --- | --- | --- | --- |
-| `pmtu-probe` | Probe IPv6 addresses | `2001:db8:1::2` / `2001:db8:2::2` (shared with UDP) | `2001:db8:1::3` / `2001:db8:2::3` (dedicated) |
-| `mac-rotate` | Rotated port MAC (pass 1 / pass 2) | `00:00:5e:00:53:22` / `00:00:5e:00:53:22` | `00:00:5e:00:53:22` / `00:00:5e:00:53:23` |
-
-**Bad (test client instead of the real interface, and all proof collapsed inside `<details>`):**
-
-> ### Validation
->
-> Helper script calling the MCP daemon directly:
->
-> <details>
-> <summary>Desktop tool</summary>
->
-> ![Test client output](./helper-script.png)
->
-> ![](./helper-script.mp4)
->
-> </details>
-
-**Good (live before-and-after proof inline, `<details>` only for a secondary edge case):**
-
-> ### Demo
->
-> Identical prompts ran in the installed `examplectl` `2.4.0` release and this PR build against a live model and the real desktop MCP server:
->
-> <table>
-> <tr><th>Before (installed <code>2.4.0</code>)</th><th>After (PR build)</th></tr>
-> <tr><td>
->
-> ![Installed examplectl reports sender rejected](./before.png)
->
-> </td><td>
->
-> ![PR build returns the active browser window text](./after.png)
->
-> </td></tr>
-> <tr><td>
->
-> ![](./before.mp4)
->
-> </td><td>
->
-> ![](./after.mp4)
->
-> </td></tr>
-> </table>
->
-> <details>
-> <summary>Secondary edge case: disconnected host recovery</summary>
->
-> Stopping the desktop host reports a closed connection on the next call while a new chat connects cleanly.
->
-> ![Closed connection error and clean recovery in a new chat](./disconnect.png)
->
-> ![](./disconnect.mp4)
->
-> </details>
-
 ## Examples
 
-REQUIRED: Read [references/examples.md](references/examples.md) in full before drafting any pull request and match its short sections and visuals.
+REQUIRED: Read [references/examples.md](references/examples.md) and [references/style-examples.md](references/style-examples.md) in full before drafting any pull request and match their short sections and visuals.
 
 ## Step 6: Show Draft For Approval (When Requested)
 
