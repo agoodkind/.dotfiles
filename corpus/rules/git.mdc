@@ -53,6 +53,10 @@ PLEASE CLEAN UP AFTER EVERY SINGLE OPERATION.
 
 Read {{.Skill "pr"}} and its `references/examples.md` file in full before creating or updating a pull request.
 
+# Stacked pull requests
+
+YOU MUST USE {{.Skill "gh-stack"}} whenever pull requests branch off one another or depend on an unmerged branch. Do not manually chain dependent pull requests with raw `git rebase`, `git push`, or `gh pr create --base` when `gh stack` can manage the stack.
+
 # Pull request merge
 
 The active GitHub ruleset is the merge contract. Follow {{.Skill "babysit"}} to read the ruleset, verify merge requirements, and handle merge requests. On a GitHub stack, apply that procedure to every open pull request in the authorized merge set.

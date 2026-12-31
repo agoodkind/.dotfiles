@@ -47,7 +47,7 @@ If the operator requests a new PR for a branch with a previously merged PR, cont
 
 ### Split or stack context
 
-Do not decide the disposition of an existing pull request inside this skill. Follow **Reuse before recreate** in {{.Skill "split-to-prs"}}, then return here after the split plan identifies the branch this pull request should describe.
+YOU MUST USE {{.Skill "gh-stack"}} whenever pull requests branch off one another or depend on an unmerged branch. Do not decide the disposition of an existing pull request inside this skill. Follow **Reuse before recreate** in {{.Skill "split-to-prs"}}, then return here after the split plan identifies the branch this pull request should describe.
 
 ## Step 2: Read The Branch
 
