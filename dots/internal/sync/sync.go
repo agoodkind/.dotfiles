@@ -130,6 +130,15 @@ func run(ctx context.Context, options Options, selectWork schedule) error {
 
 	logger.InfoContext(ctx, "Dotfiles sync started")
 	err = apply(ctx, options, dotfiles, logger, lockFile, revision, resume != "")
+	if err != nil && onlyPackageFailures(err) {
+		logger.WarnContextWithErr(ctx, "Sync completed with package failures", err)
+		if selectWork != nil {
+			return nil
+		}
+
+		return err
+	}
+
 	if err != nil {
 		logger.ErrorContextWithErr(ctx, "Sync failed", err)
 		if selectWork == nil && resume == "" {
@@ -208,6 +217,11 @@ func execute(
 	}
 
 	if err := errors.Join(append(failures, ctx.Err())...); err != nil {
+		if options.Mode == Extensive && onlyPackageFailures(err) {
+			// Preserve the weekly schedule without marking the revision successful.
+			return errors.Join(err, recordCompletion(options, dotfiles, ""))
+		}
+
 		return err
 	}
 
@@ -218,6 +232,31 @@ func execute(
 	}
 
 	return recordCompletion(options, dotfiles, revision)
+}
+
+// A joined error can include a package failure and an unrelated sync failure.
+func onlyPackageFailures(err error) bool {
+	var group interface{ Unwrap() []error }
+	if !errors.As(err, &group) {
+		return false
+	}
+
+	children := group.Unwrap()
+	if len(children) == 0 {
+		return false
+	}
+
+	if _, ok := group.(platform.PackageErrors); ok {
+		return true
+	}
+
+	for _, child := range children {
+		if !onlyPackageFailures(child) {
+			return false
+		}
+	}
+
+	return true
 }
 
 func runSteps(options Options, dotfiles string, logger *telemetry.Logger, step syncStep) error {

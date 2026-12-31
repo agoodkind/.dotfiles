@@ -2,6 +2,7 @@
 package macos
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 
 	"goodkind.io/.dotfiles/internal/catalog"
 	"goodkind.io/.dotfiles/internal/cmdexec"
+	"goodkind.io/.dotfiles/internal/homebrew"
 	"goodkind.io/.dotfiles/internal/runner"
 	"goodkind.io/.dotfiles/internal/sync/common"
 	"goodkind.io/.dotfiles/internal/sync/platform"
@@ -32,6 +34,7 @@ var (
 )
 
 type commandRunner interface {
+	Capture(ctx context.Context, command string, args ...string) (string, string, error)
 	RunWithLogger(
 		ctx context.Context,
 		logger *telemetry.Logger,
@@ -574,22 +577,25 @@ func (installer *Installer) installMacPackages(
 		return failures
 	}
 
-	if err := installer.brew(ctx, request.Logger, "upgrade", "--formula"); err != nil {
-		if request.StrictMode {
-			return err
-		}
-
-		failures = errors.Join(failures, err)
+	issues, upgradeErr := homebrew.Upgrade(
+		ctx,
+		installer.deps.Commands,
+		homebrew.Options{
+			Casks:   pinErr == nil,
+			Strict:  request.StrictMode,
+			Log:     request.Logger,
+			LogPath: common.SyncLogPath(),
+		},
+	)
+	failures = errors.Join(failures, upgradeErr)
+	if len(issues) > 0 {
+		failures = errors.Join(failures, platform.PackageErrors(issues))
 	}
 
 	if pinErr != nil {
 		slog.WarnContext(ctx, "skipping cask upgrades", "err", pinErr)
 
 		return fmt.Errorf("skipping cask upgrades: %w", failures)
-	}
-
-	if err := installer.brew(ctx, request.Logger, "upgrade", "--cask", "--greedy"); err != nil {
-		failures = errors.Join(failures, err)
 	}
 
 	return failures
@@ -904,12 +910,7 @@ func brewPackageName(packageName string) string {
 
 type realDeps struct{}
 
-func (realDeps) RunWithLogger(
-	ctx context.Context,
-	logger *telemetry.Logger,
-	command string,
-	args ...string,
-) error {
+func commandEnvironment(command string) []string {
 	var env []string
 	if command == "brew" {
 		env = append(
@@ -917,9 +918,36 @@ func (realDeps) RunWithLogger(
 			"HOMEBREW_NO_AUTO_UPDATE=1",
 			"HOMEBREW_NO_INSTALL_UPGRADE=1",
 			"HOMEBREW_NO_INSTALL_CLEANUP=1",
+			"HOMEBREW_NO_COLOR=1",
 		)
 	}
 
+	return env
+}
+
+func (realDeps) Capture(
+	ctx context.Context,
+	command string,
+	args ...string,
+) (string, string, error) {
+	slog.InfoContext(ctx, "capturing command output", "command", command)
+	var stdout, stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, command, args...)
+	cmd.Env = commandEnvironment(command)
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+
+	return stdout.String(), stderr.String(), err
+}
+
+func (realDeps) RunWithLogger(
+	ctx context.Context,
+	logger *telemetry.Logger,
+	command string,
+	args ...string,
+) error {
+	env := commandEnvironment(command)
 	if err := cmdexec.RunWithLoggerAndEnv(ctx, logger, env, command, args...); err != nil {
 		slog.WarnContext(ctx, "platform/macos: run command", "command", command, "err", err)
 		return fmt.Errorf("run %s: %w", command, err)

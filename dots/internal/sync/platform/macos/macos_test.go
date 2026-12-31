@@ -71,6 +71,19 @@ func (commands *fakeCommands) RunWithLogger(
 	return nil
 }
 
+func (commands *fakeCommands) Capture(
+	ctx context.Context,
+	command string,
+	args ...string,
+) (string, string, error) {
+	if args[0] == "outdated" {
+		out, err := commands.Output(ctx, command, args...)
+		return out, "", err
+	}
+
+	return "", "", commands.RunWithLogger(ctx, nil, command, args...)
+}
+
 func (commands *fakeCommands) Output(
 	_ context.Context,
 	command string,
@@ -711,6 +724,12 @@ func newCaskInstaller() (*Installer, *fakeCommands, *fakeFiles) {
 		succeeds: make(map[string]bool),
 		outputs: map[string]string{
 			commandKey("brew", "list", "--cask", "--pinned"): "manual-pin\n",
+			commandKey(
+				"brew",
+				"outdated",
+				"--json=v2",
+				"--greedy",
+			): `{"formulae":[{"name":"tool"},{"name":"other","pinned":true}],"casks":[{"name":"app"},{"name":"google-chrome","pinned":true}]}`,
 		},
 	}
 	files := &fakeFiles{existing: make(map[string]bool)}
@@ -778,8 +797,8 @@ func TestInstallMacPackagesPinsBeforeExtensiveUpgrades(t *testing.T) {
 	want := []commandCall{
 		{command: "brew", args: []string{"update", "--quiet"}},
 		{command: "brew", args: []string{"pin", "--cask", "google-chrome"}},
-		{command: "brew", args: []string{"upgrade", "--formula"}},
-		{command: "brew", args: []string{"upgrade", "--cask", "--greedy"}},
+		{command: "brew", args: []string{"upgrade", "--no-ask", "--formula", "tool"}},
+		{command: "brew", args: []string{"upgrade", "--no-ask", "--cask", "--greedy", "app"}},
 	}
 	if !reflect.DeepEqual(commands.runCalls, want) {
 		t.Fatalf("extensive operations = %#v, want %#v", commands.runCalls, want)
@@ -826,12 +845,12 @@ func TestInstallMacPackagesBlocksCaskUpgradeWithoutVerifiedPin(t *testing.T) {
 				if containsCommandCall(
 					commands.runCalls,
 					"brew",
-					[]string{"upgrade", "--cask", "--greedy"},
+					[]string{"upgrade", "--no-ask", "--cask", "--greedy", "app"},
 				) ||
 					!containsCommandCall(
 						commands.runCalls,
 						"brew",
-						[]string{"upgrade", "--formula"},
+						[]string{"upgrade", "--no-ask", "--formula", "tool"},
 					) {
 					t.Fatalf("expected only independent formula upgrades: %#v", commands.runCalls)
 				}
@@ -846,12 +865,16 @@ func TestInstallMacPackagesReportsIndependentFailures(t *testing.T) {
 	updateErr := errors.New("update failed")
 	upgradeErr := errors.New("upgrade failed")
 	commands.runErrs = map[string]error{
-		commandKey("brew", "update", "--quiet"):    updateErr,
-		commandKey("brew", "upgrade", "--formula"): upgradeErr,
+		commandKey("brew", "update", "--quiet"):                        updateErr,
+		commandKey("brew", "upgrade", "--no-ask", "--formula", "tool"): upgradeErr,
 	}
 	err := installer.installMacPackages(t.Context(), platform.Request{Extensive: true})
 	if !errors.Is(err, updateErr) || !errors.Is(err, upgradeErr) ||
-		!containsCommandCall(commands.runCalls, "brew", []string{"upgrade", "--cask", "--greedy"}) {
+		!containsCommandCall(
+			commands.runCalls,
+			"brew",
+			[]string{"upgrade", "--no-ask", "--cask", "--greedy", "app"},
+		) {
 		t.Fatalf("got %v from %#v", err, commands.runCalls)
 	}
 }
