@@ -101,6 +101,13 @@ func runInstall(ctx context.Context, syncOpts sync.Options) error {
 	}
 
 	primePrivilegeCredentials(ctx)
+	// Hook setup needs the checkout for the installed release.
+	deferAgentSync := !managedRepositoryExists()
+	skipNetwork := syncOpts.SkipNetwork || syncOpts.DryRun
+	if err := ensureManagedRepository(ctx, skipNetwork, dotfilesRepository); err != nil {
+		return err
+	}
+
 	configuredGit := false
 	var pending pendingGitConfig
 	if runner.HasCommand("git") {
@@ -117,7 +124,6 @@ func runInstall(ctx context.Context, syncOpts sync.Options) error {
 		pending = collectGitConfigInputs(ctx, useDefaults)
 	}
 
-	deferAgentSync := !managedRepositoryExists()
 	if deferAgentSync {
 		syncOpts = deferRepositoryDependentSyncs(syncOpts)
 	}
@@ -125,11 +131,6 @@ func runInstall(ctx context.Context, syncOpts sync.Options) error {
 	if err := sync.Run(ctx, syncOpts); err != nil {
 		slog.WarnContext(ctx, "running sync", "err", err)
 		return fmt.Errorf("running sync: %w", err)
-	}
-
-	skipNetwork := syncOpts.SkipNetwork || syncOpts.DryRun
-	if err := ensureManagedRepository(ctx, skipNetwork, dotfilesRepository); err != nil {
-		return err
 	}
 
 	if deferAgentSync && managedRepositoryExists() {
