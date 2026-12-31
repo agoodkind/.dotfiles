@@ -21,6 +21,7 @@ Make complex ideas easy to understand on the first read. Use complete sentences 
 ## Write complete, plain sentences
 
 - Keep one idea per paragraph with enough context to read aloud without hidden meaning.
+- Check every use of "the" and assume a reader does not know which item follows it. Introduce an unfamiliar subject with its full name, role, or "a" on first mention before using "the" to refer back to it.
 - Negate with a verb phrase ("does not," "did not," "cannot"), not an affirmative verb plus "no," "none," "nothing," or "nobody." Check every sentence.
 - Write declarative explanations without second-person address. State corrections directly without acknowledgments such as "you are right" or "good catch."
 - State the accurate claim once instead of narrowing, retracting, correcting, or qualifying it next.
