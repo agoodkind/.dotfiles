@@ -15,7 +15,6 @@ Follow {{.Rule "git"}} for fetches, remote-tracking comparisons, signed commits,
 
 If the user asked to merge, land, or ship, stop and follow {{.Skill "babysit"}}.
 
-
 ## Step 1: Check Existing PR State
 
 Run:
@@ -112,7 +111,9 @@ If a larger investigation, incident, or project uncovered a separate issue, add 
 
 Read each opening sentence under `Problem` or `New feature` on its own. It must identify a problem or unmet need even when `Background` comes first. Save openings such as “This PR adds” for `Changes`.
 
-Follow Apple Human Interface Guidelines for clear, accessible language. Use familiar terms and active verbs, keep related ideas together, and cut repetition. Avoid starting sentences with a definite article followed by a component or artifact name. Check every use of "the" and assume a reviewer does not know which item follows it. Introduce an unfamiliar subject with its full name, role, or "a" on first mention before using "the" to refer back to it. Rewrite whole sentences to preserve natural grammar.
+Follow Apple Human Interface Guidelines for clear, accessible language. Use familiar terms and active verbs, keep related ideas together, and cut repetition. Avoid starting sentences with a definite article followed by a component or artifact name.
+
+Check every use of "the" and assume a reviewer does not know which item follows it. Introduce an unfamiliar subject with its full name, role, or "a" on first mention before using "the" to refer back to it. Rewrite whole sentences to preserve natural grammar.
 
 Whenever a PR depends on a specialized kernel, protocol, infrastructure, or domain concept, explain it in plain English before relying on it: define what the term is, state the underlying constraint or conflict, and connect it directly to the affected system. Do not list file paths, line counts, function names, commit hashes, or raw tokens in a PR description; reviewers already have the diff for those details.
 
