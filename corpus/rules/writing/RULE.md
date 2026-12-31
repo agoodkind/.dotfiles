@@ -8,6 +8,7 @@ REQUIRED: Read {{.SkillFile "writing" "references/examples.md"}} in full before 
 # General Rules
 
 - When describing a subject, use the name established by its documentation, API, or code. Do not replace the name with a synonym, nickname, or shorthand.
+- Check every use of "the" and assume a reader does not know which item follows it. Introduce an unfamiliar subject with its full name, role, or "a" on first mention before using "the" to refer back to it.
 - Prefer to write using Basic English words, and use the most commonly understood word when the Basic English word sounds strange.
 - Give each sentence a clear subject and verb. Start a new sentence or paragraph for the next idea.
 - Avoid using unnecessary contractions.

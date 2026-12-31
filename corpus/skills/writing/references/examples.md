@@ -4,6 +4,12 @@ These examples accompany the corpus writing rules and match each section heading
 
 ## General Rules
 
+### Evaluating "the" for unfamiliar subjects
+
+Bad example: "The worker retries the job after updating the checkpoint."
+
+Good example: "A background sync worker retries a failed job after updating a local checkpoint file. The worker reads that checkpoint file on startup."
+
 ### Plain language and active voice
 
 Bad example: "The subsystem commences initialization subsequent to database connectivity establishment."
