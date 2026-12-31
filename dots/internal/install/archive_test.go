@@ -10,6 +10,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
 
+	"goodkind.io/.dotfiles/internal/sync/workspace"
 	"goodkind.io/.dotfiles/internal/version"
 )
 
@@ -67,6 +68,16 @@ func TestArchiveRepository(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("DOTDOTFILES", root)
 	write(root, "local changes")
+	hooks := filepath.Join(root, ".githooks")
+	if err := os.Mkdir(hooks, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	write(hooks, "hook")
+	if err := workspace.SyncGitHooks(t.Context(), root, nil); err != nil {
+		t.Fatal(err)
+	}
+
 	err = ensureManagedRepository(t.Context(), true, origin)
 	if err != nil || managedRepositoryExists() {
 		t.Fatalf("offline setup changed the archive: %v", err)
@@ -84,6 +95,15 @@ func TestArchiveRepository(t *testing.T) {
 
 	if err := ensureManagedRepository(t.Context(), false, ""); err != nil {
 		t.Fatalf("existing checkout should skip cloning: %v", err)
+	}
+
+	if err := workspace.SyncGitHooks(t.Context(), root, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	hook := filepath.Join(root, ".git", "hooks", "config")
+	if target, err := os.Readlink(hook); err != nil || target != filepath.Join(hooks, "config") {
+		t.Fatalf("expected hook in the checkout, got %q, %v", target, err)
 	}
 
 	repo, err := git.PlainOpen(root)

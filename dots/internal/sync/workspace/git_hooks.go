@@ -53,15 +53,23 @@ func SyncGitHooks(ctx context.Context, dotfiles string, logger *telemetry.Logger
 		return fmt.Errorf("checking git hooks dir: %w", err)
 	}
 
-	// Hooks live in the shared git directory, which every worktree uses. In a
-	// linked worktree <root>/.git is a file. Joining a hooks path onto that
-	// file path fails.
-	gitCommonDir := filepath.Join(dotfiles, ".git")
-	if layout, err := gitdir.Resolve(ctx, dotfiles, logger); err == nil {
-		gitCommonDir = layout.CommonDir
+	// Offline installs can run from a source archive without a checkout.
+	if _, err := os.Lstat(filepath.Join(dotfiles, ".git")); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+
+		slog.WarnContext(ctx, "checking Git metadata", "err", err)
+
+		return fmt.Errorf("check Git metadata: %w", err)
 	}
 
-	destination := filepath.Join(gitCommonDir, "hooks")
+	layout, err := gitdir.Resolve(ctx, dotfiles, logger)
+	if err != nil {
+		return fmt.Errorf("locate Git hooks: %w", err)
+	}
+
+	destination := filepath.Join(layout.CommonDir, "hooks")
 	if err := os.MkdirAll(destination, 0o755); err != nil {
 		slog.WarnContext(ctx, "workspace: creating git hooks destination", "err", err)
 
