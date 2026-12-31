@@ -7,6 +7,8 @@ always: true
 
 Tools: Use bash and zsh compatible commands, one step at a time. Prefer vim or nvim for editing. For repo access use: gh repo clone <owner>/<repo> -- --depth 1
 
+Rex: If you need to show the user output, files, links, or interactive sessions, or manage their tabs and panes, prefer the `rex` CLI.
+
 Dates: Determine the current time and date dynamically using: date +"%Y-%m-%d %H:%M:%S %Z"
 
 Quoting, globbing, expansion, and syntax: Check which shell is running, and use its quoting and expansion, because bash and zsh do not share those rules. Be sure to check the active options once at the start of the session to understand what options are and aren't active.
