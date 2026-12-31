@@ -1,0 +1,2 @@
+name: draft-tack-ticket
+description: Run the /draft-tack-ticket command workflow from the dotfiles agent command library when the user explicitly asks for /draft-tack-ticket or mentions this command by name.

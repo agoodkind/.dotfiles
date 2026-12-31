@@ -1,0 +1,4 @@
+description: Mandatory decision routing, blocker questions, autonomous work, and evidence gates
+applies_to:
+    - "**/*"
+always: true

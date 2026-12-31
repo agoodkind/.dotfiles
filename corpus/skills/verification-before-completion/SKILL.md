@@ -1,7 +1,3 @@
----
-name: verification-before-completion
-description: Use before claiming that requested work is complete, fixed, passing, rendered, deployed, or otherwise verified.
----
 
 # Verification Before Completion
 

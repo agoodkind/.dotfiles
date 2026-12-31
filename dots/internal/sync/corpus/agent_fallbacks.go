@@ -32,9 +32,10 @@ func withAgentFallbackSkills(sourceSet compilation.CorpusSourceSet) (
 		}
 		agent := sourceSet.Agents[agentName]
 		skills[skillName] = compilation.SkillSource{
-			Name: skillName,
+			Name:        skillName,
+			Description: "Apply the " + agent.Name + " agent contract without subagent context isolation.",
 			Files: map[string]string{
-				"SKILL.md": renderAgentFallbackSkill(skillName, agent),
+				"SKILL.md": renderAgentFallbackSkill(agent),
 			},
 		}
 	}
@@ -43,20 +44,15 @@ func withAgentFallbackSkills(sourceSet compilation.CorpusSourceSet) (
 	return sourceSet, nil
 }
 
-func renderAgentFallbackSkill(skillName string, agent compilation.AgentSource) string {
+func renderAgentFallbackSkill(agent compilation.AgentSource) string {
 	var builder strings.Builder
-	builder.WriteString("---\nname: ")
-	builder.WriteString(skillName)
-	builder.WriteString("\ndescription: Apply the ")
-	builder.WriteString(agent.Name)
-	builder.WriteString(" agent contract without subagent context isolation.\n---\n\n")
 	builder.WriteString("# ")
 	builder.WriteString(agent.Name)
 	builder.WriteString(" agent fallback\n\n")
 	builder.WriteString("This skill applies the `")
 	builder.WriteString(agent.Name)
 	builder.WriteString(
-		"` agent contract in the current conversation. This harness does not provide prompt-bearing subagent isolation, so this skill does not create a separate context.\n\n",
+		"` agent contract in the current conversation. This harness does not provide prompt-bearing subagent isolation. This skill does not create a separate context.\n\n",
 	)
 	if agent.ReadOnly {
 		builder.WriteString(

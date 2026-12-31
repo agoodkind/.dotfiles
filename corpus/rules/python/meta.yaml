@@ -1,0 +1,4 @@
+description: Python code style, typing, toolchain, and project conventions
+applies_to:
+  - "*.py"
+always: true

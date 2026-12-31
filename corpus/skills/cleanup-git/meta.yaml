@@ -1,0 +1,2 @@
+name: cleanup-git
+description: Use when the user asks to clean up git, remove stale branches or worktrees, tidy the repo, or invokes /cleanup-git. Recursively proves whether every ref, worktree, and blocking artifact is superseded before removal.

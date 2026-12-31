@@ -1,12 +1,15 @@
 package compilation
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 
 	"go.yaml.in/yaml/v4"
 )
+
+var errInlineRuleFrontmatter = errors.New("RULE.md contains inline front matter")
 
 // RuleTargetFormat selects provider-specific front matter for rendered rule files.
 type RuleTargetFormat string
@@ -78,33 +81,51 @@ func ParseRuleSource(content string) (RuleSource, error) {
 	endMarker := "\n---\n"
 	frontmatterEnd := strings.Index(content[4:], endMarker)
 	if frontmatterEnd == -1 {
-		return RuleSource{
-			Description: "",
-			AppliesTo:   nil,
-			Always:      false,
-			Body:        "",
-		}, fmt.Errorf("rule source front matter missing closing delimiter")
-	}
-
-	var raw ruleSourceYAML
-	rawFrontmatter := content[4 : 4+frontmatterEnd]
-	if err := yaml.Unmarshal([]byte(rawFrontmatter), &raw); err != nil {
-		slog.Warn("compilation: ParseRuleSource yaml failed", "err", err)
-
-		return RuleSource{
-			Description: "",
-			AppliesTo:   nil,
-			Always:      false,
-			Body:        "",
-		}, fmt.Errorf("parsing rule source front matter: %w", err)
+		return emptyRuleSource(""), fmt.Errorf("rule source front matter missing closing delimiter")
 	}
 
 	bodyStart := 4 + frontmatterEnd + len(endMarker)
+
+	return parseRuleYAML(content[4:4+frontmatterEnd], content[bodyStart:])
+}
+
+// ParseRuleMetadata reads rule metadata from meta.yaml and the Markdown body
+// from RULE.md.
+//
+// Local corpus rules store description, applies_to, and always in meta.yaml.
+// RULE.md remains plain Markdown for preview.
+//
+// Example:
+//
+//	description: Writing rules
+//	applies_to:
+//	  - "*.md"
+//	always: false
+//
+//	RuleSource{Description: "Writing rules", AppliesTo: []string{"*.md"}, Always: false, Body: "Body text\n"}
+func ParseRuleMetadata(metaYAML string, body string) (RuleSource, error) {
+	if HasInlineFrontmatter(body) {
+		slog.Warn("compilation: ParseRuleMetadata inline front matter")
+
+		return emptyRuleSource(""), errInlineRuleFrontmatter
+	}
+
+	return parseRuleYAML(metaYAML, body)
+}
+
+func parseRuleYAML(metaYAML string, body string) (RuleSource, error) {
+	var raw ruleSourceYAML
+	if err := yaml.Unmarshal([]byte(metaYAML), &raw); err != nil {
+		slog.Warn("compilation: parseRuleYAML yaml failed", "err", err)
+
+		return emptyRuleSource(""), fmt.Errorf("parsing rule metadata: %w", err)
+	}
+
 	rule := RuleSource{
 		Description: strings.TrimSpace(raw.Description),
 		AppliesTo:   append([]string(nil), raw.AppliesTo...),
 		Always:      false,
-		Body:        content[bodyStart:],
+		Body:        body,
 	}
 	if raw.Always != nil {
 		rule.Always = *raw.Always
@@ -117,6 +138,12 @@ func ParseRuleSource(content string) (RuleSource, error) {
 	}
 
 	return rule, nil
+}
+
+// HasInlineFrontmatter reports whether Markdown content starts with YAML front
+// matter. Local corpus Markdown files must keep metadata in meta.yaml instead.
+func HasInlineFrontmatter(content string) bool {
+	return strings.HasPrefix(content, "---\n")
 }
 
 func emptyRuleSource(body string) RuleSource {
@@ -239,7 +266,9 @@ func (r RuleSource) RenderCopilot(name string) (string, error) {
 	return renderedFrontmatter + "\n" + GeneratedAgentHTMLMarker + "\n\n" + body + "\n", nil
 }
 
-func marshalFrontmatter[T cursorRuleFrontmatter | claudeRuleFrontmatter | copilotRuleFrontmatter](
+func marshalFrontmatter[
+	T cursorRuleFrontmatter | claudeRuleFrontmatter | copilotRuleFrontmatter | skillFrontmatterYAML,
+](
 	metadata T,
 ) (string, error) {
 	content, err := yaml.Marshal(metadata)

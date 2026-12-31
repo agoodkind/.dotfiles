@@ -1,0 +1,2 @@
+name: split-to-prs
+description: Use when the user asks to split a chat, change set, branch, or pull request into multiple reviewable pull requests.

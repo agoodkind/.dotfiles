@@ -1,7 +1,3 @@
----
-name: subagent-driven-development
-description: Use when the user or repository instructions request delegated implementation of independent tasks.
----
 
 <!-- Source: https://github.com/obra/superpowers/blob/2ce8aa15d05bd57213e6f746f953aafb7ded7a8b/skills/subagent-driven-development/SKILL.md -->
 

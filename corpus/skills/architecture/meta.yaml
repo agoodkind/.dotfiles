@@ -1,0 +1,2 @@
+name: architecture
+description: Use when designing or modifying CI workflows, infrastructure configurations, or system and module boundaries. Applies declarative configuration and hexagonal systems design rules.

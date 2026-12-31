@@ -1,0 +1,2 @@
+name: reorient
+description: Run the /reorient command workflow from the dotfiles agent command library when the user explicitly asks for /reorient or mentions this command by name. Use after /compact to rebuild dropped detail from the recorded conversation and the codebase, then resume the work.

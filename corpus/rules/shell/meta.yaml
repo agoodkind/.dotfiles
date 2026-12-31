@@ -1,0 +1,4 @@
+description: Shell and command execution mechanics
+applies_to:
+  - "**/*"
+always: true

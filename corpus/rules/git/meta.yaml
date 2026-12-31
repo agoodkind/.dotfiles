@@ -1,0 +1,4 @@
+description: Git commits, worktrees, cleanup, pull request and patch stacks, and GitHub pull request merge contract
+applies_to:
+  - "**/*"
+always: true

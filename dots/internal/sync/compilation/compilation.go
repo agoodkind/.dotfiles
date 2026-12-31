@@ -37,6 +37,8 @@ var (
 	errSkillFileRequiresSkillDest = errors.New("skill file link requires skill_dest in manifest")
 	errInvalidSkillName           = errors.New("invalid skill name")
 	errInvalidSkillFilePath       = errors.New("invalid skill file path")
+	errMissingSkillName           = errors.New("missing skill name")
+	errMissingSkillDescription    = errors.New("missing skill description")
 )
 
 // CorpusPaths stores the resolved paths for the agent corpus source directory tree.
@@ -498,6 +500,97 @@ func hasUsableSkillFrontmatter(content string) bool {
 type skillFrontmatterYAML struct {
 	Name        string `yaml:"name"`
 	Description string `yaml:"description"`
+}
+
+// SkillMeta is the skill metadata stored in a corpus meta.yaml sidecar.
+type SkillMeta struct {
+	Name        string `yaml:"name"`
+	Description string `yaml:"description"`
+}
+
+// ParseSkillMetadata reads skill name and description from meta.yaml.
+//
+// Local corpus skills keep these fields out of SKILL.md. The Markdown body
+// remains previewable without YAML front matter.
+//
+// Example:
+//
+//	name: writing
+//	description: Use when producing prose.
+//
+//	SkillMeta{Name: "writing", Description: "Use when producing prose."}
+func ParseSkillMetadata(metaYAML string) (SkillMeta, error) {
+	var meta SkillMeta
+	if err := yaml.Unmarshal([]byte(metaYAML), &meta); err != nil {
+		slog.Warn("compilation: ParseSkillMetadata yaml failed", "err", err)
+
+		return SkillMeta{}, fmt.Errorf("parsing skill metadata: %w", err)
+	}
+
+	meta.Name = strings.TrimSpace(meta.Name)
+	meta.Description = strings.TrimSpace(meta.Description)
+	if meta.Name == "" {
+		slog.Warn("compilation: ParseSkillMetadata missing skill name")
+
+		return SkillMeta{}, errMissingSkillName
+	}
+
+	if meta.Description == "" {
+		slog.Warn("compilation: ParseSkillMetadata missing skill description", "name", meta.Name)
+
+		return SkillMeta{}, errMissingSkillDescription
+	}
+
+	return meta, nil
+}
+
+// RenderSkillFrontmatter writes standard skill YAML front matter in front of a
+// Markdown body for target harness SKILL.md files.
+//
+// Sync calls RenderSkillFrontmatter after templating a corpus SKILL.md body.
+// Every provider directory still receives name and description metadata.
+//
+// Example:
+//
+//	---
+//	name: writing
+//	description: Use when producing prose.
+//	---
+//
+//	Body text
+func RenderSkillFrontmatter(name string, description string, body string) (string, error) {
+	name = strings.TrimSpace(name)
+	description = strings.TrimSpace(description)
+	if name == "" {
+		slog.Warn("compilation: RenderSkillFrontmatter missing skill name")
+
+		return "", errMissingSkillName
+	}
+
+	if description == "" {
+		slog.Warn("compilation: RenderSkillFrontmatter missing skill description", "name", name)
+
+		return "", errMissingSkillDescription
+	}
+
+	frontmatter, err := marshalFrontmatter(skillFrontmatterYAML{
+		Name:        name,
+		Description: description,
+	})
+	if err != nil {
+		return "", err
+	}
+
+	body = strings.TrimLeft(body, "\n")
+	if strings.TrimSpace(body) == "" {
+		return frontmatter + "\n", nil
+	}
+
+	if !strings.HasSuffix(body, "\n") {
+		body += "\n"
+	}
+
+	return frontmatter + "\n" + body, nil
 }
 
 func parseSkillDocument(content string) (skillFrontmatterYAML, string, error) {

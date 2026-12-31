@@ -1,0 +1,4 @@
+description: Rules for deciding when to add tests and how to keep them fast while covering the real path
+applies_to:
+  - "**/*"
+always: true

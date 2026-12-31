@@ -1,7 +1,3 @@
----
-name: simplify
-description: Review changed code for reuse, simplicity, and efficiency, then apply focused improvements without changing intended behavior.
----
 
 <!-- Adapted from Claude Code 2.1.318 bundled /simplify. -->
 

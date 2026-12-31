@@ -1,0 +1,2 @@
+name: review-bugbot
+description: Review code changes with a read-only bug-focused review subagent.

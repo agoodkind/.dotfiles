@@ -1,0 +1,4 @@
+description: Mandatory rules for every agent-produced text fragment
+applies_to:
+  - "**/*"
+always: true

@@ -9,8 +9,9 @@ type CorpusSourceSet struct {
 
 // SkillSource contains one normalized skill and its relative file contents.
 type SkillSource struct {
-	Name  string
-	Files map[string]string
+	Name        string
+	Description string
+	Files       map[string]string
 }
 
 // AgentSource contains one normalized agent contract and its permission mode.

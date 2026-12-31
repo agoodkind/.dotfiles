@@ -1,0 +1,2 @@
+name: gpt-subagent
+description: Use GPT through the codex exec CLI as a subagent. Use when the user asks to delegate work to Codex or GPT, run a Codex review, have GPT perform a second pass, continue an existing Codex edit session, or compare host and GPT answers.

@@ -1,6 +1,7 @@
 package corpus
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -11,6 +12,15 @@ import (
 	"go.yaml.in/yaml/v4"
 
 	"goodkind.io/.dotfiles/internal/sync/compilation"
+)
+
+var (
+	errUnexpectedRuleFile = errors.New(
+		"unexpected rule file; move it into a rule directory with RULE.md and meta.yaml",
+	)
+	errSkillNameDirectory     = errors.New("skill metadata name does not match directory")
+	errMissingSkillMarkdown   = errors.New("missing SKILL.md")
+	errSkillInlineFrontmatter = errors.New("SKILL.md contains inline front matter")
 )
 
 type promptFrontmatter struct {
@@ -52,32 +62,67 @@ func loadSourceSet(dotfiles string, manifest Manifest) (compilation.CorpusSource
 }
 
 func loadLocalRules(rulesDir string, sourceSet *compilation.CorpusSourceSet) error {
-	files, err := filepath.Glob(filepath.Join(rulesDir, "*.mdc"))
+	entries, err := os.ReadDir(rulesDir)
 	if err != nil {
-		slog.Warn("corpus: globbing local rules", "directory", rulesDir, "err", err)
-		return fmt.Errorf("globbing corpus rules: %w", err)
+		if os.IsNotExist(err) {
+			return nil
+		}
+
+		slog.Warn("corpus: reading local rules", "directory", rulesDir, "err", err)
+
+		return fmt.Errorf("reading corpus rules: %w", err)
 	}
 
-	sort.Strings(files)
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			if strings.HasSuffix(entry.Name(), ".mdc") {
+				rulePath := filepath.Join(rulesDir, entry.Name())
+				slog.Warn("corpus: unexpected rule file", "path", rulePath)
 
-	for _, file := range files {
-		content, err := os.ReadFile(filepath.Clean(file))
-		if err != nil {
-			return fmt.Errorf("reading rule %s: %w", file, err)
+				return fmt.Errorf("%w: %s", errUnexpectedRuleFile, rulePath)
+			}
+
+			continue
 		}
 
-		rule, err := compilation.ParseRuleSource(string(content))
+		rule, err := loadLocalRuleDir(filepath.Join(rulesDir, entry.Name()), entry.Name())
 		if err != nil {
-			return fmt.Errorf("parsing rule %s: %w", file, err)
+			return err
 		}
 
-		name := strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))
-		if err := addRule(sourceSet, name, rule); err != nil {
+		if err := addRule(sourceSet, entry.Name(), rule); err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+func loadLocalRuleDir(ruleDir string, name string) (compilation.RuleSource, error) {
+	metaPath := filepath.Join(ruleDir, "meta.yaml")
+	bodyPath := filepath.Join(ruleDir, "RULE.md")
+	metaYAML, err := os.ReadFile(filepath.Clean(metaPath))
+	if err != nil {
+		slog.Warn("corpus: reading rule metadata", "path", metaPath, "err", err)
+
+		return compilation.RuleSource{}, fmt.Errorf("reading rule metadata %s: %w", metaPath, err)
+	}
+
+	body, err := os.ReadFile(filepath.Clean(bodyPath))
+	if err != nil {
+		slog.Warn("corpus: reading rule body", "path", bodyPath, "err", err)
+
+		return compilation.RuleSource{}, fmt.Errorf("reading rule body %s: %w", bodyPath, err)
+	}
+
+	rule, err := compilation.ParseRuleMetadata(string(metaYAML), string(body))
+	if err != nil {
+		slog.Warn("corpus: parsing rule metadata", "name", name, "err", err)
+
+		return compilation.RuleSource{}, fmt.Errorf("parsing rule %s: %w", name, err)
+	}
+
+	return rule, nil
 }
 
 func loadLocalSkills(skillsDir string, sourceSet *compilation.CorpusSourceSet) error {
@@ -97,21 +142,85 @@ func loadLocalSkills(skillsDir string, sourceSet *compilation.CorpusSourceSet) e
 			continue
 		}
 
-		skillDir := filepath.Join(skillsDir, entry.Name())
-		files, err := readSkillFiles(skillDir)
+		skill, err := loadLocalSkillDir(filepath.Join(skillsDir, entry.Name()), entry.Name())
 		if err != nil {
 			return err
 		}
 
-		if err := addSkill(
-			sourceSet,
-			compilation.SkillSource{Name: entry.Name(), Files: files},
-		); err != nil {
+		if err := addSkill(sourceSet, skill); err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+func loadLocalSkillDir(skillDir string, directoryName string) (compilation.SkillSource, error) {
+	metaPath := filepath.Join(skillDir, "meta.yaml")
+	metaYAML, err := os.ReadFile(filepath.Clean(metaPath))
+	if err != nil {
+		slog.Warn("corpus: reading skill metadata", "path", metaPath, "err", err)
+
+		return compilation.SkillSource{}, fmt.Errorf("reading skill metadata %s: %w", metaPath, err)
+	}
+
+	meta, err := compilation.ParseSkillMetadata(string(metaYAML))
+	if err != nil {
+		slog.Warn("corpus: parsing skill metadata", "path", metaPath, "err", err)
+
+		return compilation.SkillSource{}, fmt.Errorf("parsing skill metadata %s: %w", metaPath, err)
+	}
+
+	if meta.Name != directoryName {
+		slog.Warn(
+			"corpus: skill metadata name mismatch",
+			"name",
+			meta.Name,
+			"directory",
+			directoryName,
+		)
+
+		return compilation.SkillSource{}, fmt.Errorf(
+			"%w: %q != %q",
+			errSkillNameDirectory,
+			meta.Name,
+			directoryName,
+		)
+	}
+
+	if err := validatePromptName(meta.Name); err != nil {
+		return compilation.SkillSource{}, err
+	}
+
+	files, err := readSkillFiles(skillDir)
+	if err != nil {
+		return compilation.SkillSource{}, err
+	}
+
+	delete(files, "meta.yaml")
+
+	body, ok := files["SKILL.md"]
+	if !ok {
+		slog.Warn("corpus: missing SKILL.md", "directory", skillDir)
+
+		return compilation.SkillSource{}, fmt.Errorf("%w in %s", errMissingSkillMarkdown, skillDir)
+	}
+
+	if compilation.HasInlineFrontmatter(body) {
+		slog.Warn("corpus: SKILL.md contains inline front matter", "directory", skillDir)
+
+		return compilation.SkillSource{}, fmt.Errorf(
+			"%w in %s",
+			errSkillInlineFrontmatter,
+			skillDir,
+		)
+	}
+
+	return compilation.SkillSource{
+		Name:        meta.Name,
+		Description: meta.Description,
+		Files:       files,
+	}, nil
 }
 
 func readSkillFiles(skillDir string) (map[string]string, error) {
@@ -184,7 +293,7 @@ func loadSubmoduleImport(
 			return err
 		}
 
-		name, _, _, err := parsePromptMarkdown(string(content))
+		name, description, body, err := parsePromptMarkdown(string(content))
 		if err != nil {
 			return err
 		}
@@ -192,8 +301,9 @@ func loadSubmoduleImport(
 		if err := addSkill(
 			sourceSet,
 			compilation.SkillSource{
-				Name:  name,
-				Files: map[string]string{"SKILL.md": string(content)},
+				Name:        name,
+				Description: description,
+				Files:       map[string]string{"SKILL.md": body},
 			},
 		); err != nil {
 			return err

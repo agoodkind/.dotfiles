@@ -17,37 +17,18 @@ func TestRenderSkillDirsFromSourceSetRendersTemplatesAndImportedSkills(t *testin
 		},
 		Skills: map[string]SkillSource{
 			"local-skill": {
-				Name: "local-skill",
+				Name:        "local-skill",
+				Description: "local",
 				Files: map[string]string{
-					"SKILL.md.tmpl": strings.Join(
-						[]string{
-							"---",
-							"name: local-skill",
-							"description: local",
-							"---",
-							"",
-							"Rules:",
-							"",
-							"{{.Rules}}",
-						},
-						"\n",
-					) + "\n",
+					"SKILL.md":            "Rules:\n\n{{.Rules}}\n",
+					"references/notes.md": "Keep {{ github.sha }} literal.\n",
 				},
 			},
 			"trace-the-chain": {
-				Name: "trace-the-chain",
+				Name:        "trace-the-chain",
+				Description: "imported",
 				Files: map[string]string{
-					"SKILL.md": strings.Join(
-						[]string{
-							"---",
-							"name: trace-the-chain",
-							"description: imported",
-							"---",
-							"",
-							"Imported body",
-						},
-						"\n",
-					) + "\n",
+					"SKILL.md": "Imported body\n",
 				},
 			},
 		},
@@ -73,6 +54,23 @@ func TestRenderSkillDirsFromSourceSetRendersTemplatesAndImportedSkills(t *testin
 
 	if !HasGeneratedMarker(string(localSkill)) {
 		t.Fatalf("rendered local skill missing generated marker:\n%s", localSkill)
+	}
+
+	if frontmatterStringField(t, string(localSkill), "name") != "local-skill" {
+		t.Fatalf("rendered local skill name mismatch:\n%s", localSkill)
+	}
+
+	if frontmatterStringField(t, string(localSkill), "description") != "local" {
+		t.Fatalf("rendered local skill description mismatch:\n%s", localSkill)
+	}
+
+	notes, err := os.ReadFile(filepath.Join(dst, "local-skill", "references", "notes.md"))
+	if err != nil {
+		t.Fatalf("reading rendered skill reference: %v", err)
+	}
+
+	if string(notes) != "Keep {{ github.sha }} literal.\n" {
+		t.Fatalf("rendered skill reference changed:\n%s", notes)
 	}
 
 	importedSkill, err := os.ReadFile(filepath.Join(dst, "trace-the-chain", "SKILL.md"))
@@ -239,13 +237,15 @@ func TestRenderSkillDirsFromSourceSetDoesNotMutateOnTemplateError(t *testing.T) 
 		Rules: map[string]RuleSource{},
 		Skills: map[string]SkillSource{
 			"broken-skill": {
-				Name: "broken-skill",
+				Name:        "broken-skill",
+				Description: "broken",
 				Files: map[string]string{
-					"SKILL.md.tmpl": "{{.RuleBody \"missing\"}}\n",
+					"SKILL.md": "{{.RuleBody \"missing\"}}\n",
 				},
 			},
 			"local-skill": {
-				Name: "local-skill",
+				Name:        "local-skill",
+				Description: "local",
 				Files: map[string]string{
 					"SKILL.md": "replacement\n",
 				},
@@ -294,12 +294,14 @@ func TestRenderSkillDirsFromSourceSetDoesNotMutateOnConflict(t *testing.T) {
 		Rules: map[string]RuleSource{},
 		Skills: map[string]SkillSource{
 			"conflicting-skill": {
-				Name:  "conflicting-skill",
-				Files: map[string]string{"SKILL.md": "replacement conflict\n"},
+				Name:        "conflicting-skill",
+				Description: "conflict",
+				Files:       map[string]string{"SKILL.md": "replacement conflict\n"},
 			},
 			"local-skill": {
-				Name:  "local-skill",
-				Files: map[string]string{"SKILL.md": "replacement managed\n"},
+				Name:        "local-skill",
+				Description: "local",
+				Files:       map[string]string{"SKILL.md": "replacement managed\n"},
 			},
 		},
 	}
@@ -472,9 +474,10 @@ func TestRenderSkillDirsFromSourceSetRejectsNestedSymlink(t *testing.T) {
 		Rules: map[string]RuleSource{},
 		Skills: map[string]SkillSource{
 			"nested": {
-				Name: "nested",
+				Name:        "nested",
+				Description: "Nested skill.",
 				Files: map[string]string{
-					"SKILL.md":            "---\nname: nested\ndescription: Nested skill.\n---\n",
+					"SKILL.md":            "Nested body\n",
 					"references/guide.md": "guide\n",
 				},
 			},
@@ -652,15 +655,17 @@ func TestRenderSkillDirsFromSourceSetRuleBodySkillFileLinks(t *testing.T) {
 		},
 		Skills: map[string]SkillSource{
 			"writing": {
-				Name: "writing",
+				Name:        "writing",
+				Description: "d",
 				Files: map[string]string{
-					"SKILL.md.tmpl": "---\nname: writing\ndescription: d\n---\n\n{{.RuleBody \"writing\"}}\n",
+					"SKILL.md": "{{.RuleBody \"writing\"}}\n",
 				},
 			},
 			"enforce-rules": {
-				Name: "enforce-rules",
+				Name:        "enforce-rules",
+				Description: "d",
 				Files: map[string]string{
-					"SKILL.md.tmpl": "---\nname: enforce-rules\ndescription: d\n---\n\n{{.RuleBody \"writing\"}}\n",
+					"SKILL.md": "{{.RuleBody \"writing\"}}\n",
 				},
 			},
 		},
@@ -708,9 +713,10 @@ func TestRenderSkillDirsFromSourceSetSkillFileRejectsTraversal(t *testing.T) {
 		},
 		Skills: map[string]SkillSource{
 			"writing": {
-				Name: "writing",
+				Name:        "writing",
+				Description: "d",
 				Files: map[string]string{
-					"SKILL.md.tmpl": "---\nname: writing\ndescription: d\n---\n\n{{.RuleBody \"writing\"}}\n",
+					"SKILL.md": "{{.RuleBody \"writing\"}}\n",
 				},
 			},
 		},

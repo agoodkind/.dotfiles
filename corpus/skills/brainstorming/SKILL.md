@@ -1,7 +1,3 @@
----
-name: brainstorming
-description: Use before creative work, including features, components, behavior changes, and new plans in software or other fields.
----
 
 <!-- Source: https://github.com/obra/superpowers/blob/bb92a77741419a4ab5f06e711a283343f1ada0c3/skills/brainstorming/SKILL.md -->
 <!-- Approach selection and design approval source: https://github.com/obra/superpowers/blob/2ce8aa15d05bd57213e6f746f953aafb7ded7a8b/skills/brainstorming/SKILL.md -->

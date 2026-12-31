@@ -63,36 +63,18 @@ func TestLoadManifestParsesImportedSource(t *testing.T) {
 
 func TestLoadSourceSetIncludesImportedArtifacts(t *testing.T) {
 	dotfiles := t.TempDir()
-	writeFile(
+	writeCorpusRule(
 		t,
-		filepath.Join(dotfiles, "corpus", "rules", "general.mdc"),
-		strings.Join(
-			[]string{
-				"---",
-				"description: General rules",
-				"applies_to:",
-				"  - \"**/*\"",
-				"always: true",
-				"---",
-				"General body",
-			},
-			"\n",
-		)+"\n",
+		dotfiles,
+		"general",
+		"description: General rules\napplies_to:\n  - \"**/*\"\nalways: true\n",
+		"General body\n",
 	)
+	writeCorpusSkill(t, dotfiles, "local-skill", "local", "Local body\n")
 	writeFile(
 		t,
-		filepath.Join(dotfiles, "corpus", "skills", "local-skill", "SKILL.md.tmpl"),
-		strings.Join(
-			[]string{
-				"---",
-				"name: local-skill",
-				"description: local",
-				"---",
-				"",
-				"Local body",
-			},
-			"\n",
-		)+"\n",
+		filepath.Join(dotfiles, "corpus", "skills", "local-skill", "references", "workflow.md"),
+		"Keep {{ github.sha }} literal.\n",
 	)
 	writeFile(
 		t,
@@ -178,6 +160,23 @@ func TestLoadSourceSetIncludesImportedArtifacts(t *testing.T) {
 		t.Fatalf("local rules missing from source set: %#v", sourceSet.Rules)
 	}
 
+	localSkill, ok := sourceSet.Skills["local-skill"]
+	if !ok {
+		t.Fatalf("local skill missing from source set: %#v", sourceSet.Skills)
+	}
+
+	if localSkill.Description != "local" {
+		t.Fatalf("local skill description = %q, want local", localSkill.Description)
+	}
+
+	if _, exists := localSkill.Files["meta.yaml"]; exists {
+		t.Fatalf("local skill files included meta.yaml: %#v", localSkill.Files)
+	}
+
+	if localSkill.Files["references/workflow.md"] != "Keep {{ github.sha }} literal.\n" {
+		t.Fatalf("local skill reference changed: %#v", localSkill.Files)
+	}
+
 	workingAgreements, ok := sourceSet.Rules["working-agreements"]
 	if !ok {
 		t.Fatalf("imported working agreement rule missing: %#v", sourceSet.Rules)
@@ -199,8 +198,16 @@ func TestLoadSourceSetIncludesImportedArtifacts(t *testing.T) {
 		t.Fatalf("imported skill missing from source set: %#v", sourceSet.Skills)
 	}
 
-	if traceSkill.Files["SKILL.md"] == "" {
-		t.Fatalf("imported skill files missing SKILL.md: %#v", traceSkill.Files)
+	if traceSkill.Description != "imported skill" {
+		t.Fatalf("imported skill description = %q, want imported skill", traceSkill.Description)
+	}
+
+	if !strings.Contains(traceSkill.Files["SKILL.md"], "Trace body") {
+		t.Fatalf("imported skill files missing SKILL.md body: %#v", traceSkill.Files)
+	}
+
+	if strings.Contains(traceSkill.Files["SKILL.md"], "---") {
+		t.Fatalf("imported skill body retained front matter: %q", traceSkill.Files["SKILL.md"])
 	}
 
 	codeImplementer, ok := sourceSet.Agents["code-implementer"]
@@ -220,21 +227,7 @@ func TestLoadSourceSetIncludesImportedArtifacts(t *testing.T) {
 
 func TestLoadSourceSetRejectsDuplicateSkillNames(t *testing.T) {
 	dotfiles := t.TempDir()
-	writeFile(
-		t,
-		filepath.Join(dotfiles, "corpus", "skills", "trace-the-chain", "SKILL.md.tmpl"),
-		strings.Join(
-			[]string{
-				"---",
-				"name: trace-the-chain",
-				"description: local duplicate",
-				"---",
-				"",
-				"Local duplicate",
-			},
-			"\n",
-		)+"\n",
-	)
+	writeCorpusSkill(t, dotfiles, "trace-the-chain", "local duplicate", "Local duplicate\n")
 	writeFile(
 		t,
 		filepath.Join(
@@ -402,5 +395,91 @@ func TestLoadSourceSetRejectsUnmatchedReadOnlyAgent(t *testing.T) {
 	if !strings.Contains(err.Error(), "read-only agent") ||
 		!strings.Contains(err.Error(), "evidence-gatherer") {
 		t.Fatalf("loadSourceSet() error = %v, want unmatched read-only agent", err)
+	}
+}
+
+func TestLoadSourceSetRejectsMissingRuleSidecar(t *testing.T) {
+	dotfiles := t.TempDir()
+	writeFile(t, filepath.Join(dotfiles, "corpus", "rules", "general", "RULE.md"), "General body\n")
+
+	_, err := loadSourceSet(dotfiles, Manifest{})
+	if err == nil {
+		t.Fatal("loadSourceSet() returned nil, want missing meta.yaml error")
+	}
+
+	if !strings.Contains(err.Error(), "meta.yaml") {
+		t.Fatalf("loadSourceSet() error = %v, want missing meta.yaml", err)
+	}
+}
+
+func TestLoadSourceSetRejectsMissingSkillSidecar(t *testing.T) {
+	dotfiles := t.TempDir()
+	writeFile(
+		t,
+		filepath.Join(dotfiles, "corpus", "skills", "local-skill", "SKILL.md"),
+		"Local body\n",
+	)
+
+	_, err := loadSourceSet(dotfiles, Manifest{})
+	if err == nil {
+		t.Fatal("loadSourceSet() returned nil, want missing meta.yaml error")
+	}
+
+	if !strings.Contains(err.Error(), "meta.yaml") {
+		t.Fatalf("loadSourceSet() error = %v, want missing meta.yaml", err)
+	}
+}
+
+func TestLoadSourceSetRejectsInlineRuleFrontmatter(t *testing.T) {
+	dotfiles := t.TempDir()
+	writeCorpusRule(
+		t,
+		dotfiles,
+		"general",
+		"description: General rules\nalways: true\n",
+		"---\ndescription: inline\n---\nGeneral body\n",
+	)
+
+	_, err := loadSourceSet(dotfiles, Manifest{})
+	if err == nil {
+		t.Fatal("loadSourceSet() returned nil, want inline front matter error")
+	}
+
+	if !strings.Contains(err.Error(), "inline front matter") {
+		t.Fatalf("loadSourceSet() error = %v, want inline front matter", err)
+	}
+}
+
+func TestLoadSourceSetRejectsInlineSkillFrontmatter(t *testing.T) {
+	dotfiles := t.TempDir()
+	writeCorpusSkill(
+		t,
+		dotfiles,
+		"local-skill",
+		"local",
+		"---\nname: local-skill\ndescription: local\n---\nLocal body\n",
+	)
+
+	_, err := loadSourceSet(dotfiles, Manifest{})
+	if err == nil {
+		t.Fatal("loadSourceSet() returned nil, want inline front matter error")
+	}
+
+	if !strings.Contains(err.Error(), "inline front matter") {
+		t.Fatalf("loadSourceSet() error = %v, want inline front matter", err)
+	}
+}
+
+func TestLoadSourceSetRejectsStrayRuleMDC(t *testing.T) {
+	dotfiles := t.TempDir()
+	writeFile(t, filepath.Join(dotfiles, "corpus", "rules", "general.mdc"), "General body\n")
+
+	_, err := loadSourceSet(dotfiles, Manifest{})
+	if err == nil {
+		t.Fatal("loadSourceSet() returned nil, want stray .mdc error")
+	}
+
+	if !strings.Contains(err.Error(), "general.mdc") {
+		t.Fatalf("loadSourceSet() error = %v, want stray general.mdc", err)
 	}
 }

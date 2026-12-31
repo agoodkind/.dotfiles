@@ -1,0 +1,2 @@
+name: babysit
+description: Use when a pull request needs review-thread triage, CI repair, conflict resolution, merge monitoring, an explicitly requested merge, land, or ship, or terminal cleanup.

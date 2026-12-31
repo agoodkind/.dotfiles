@@ -226,15 +226,19 @@ func TestRenderCopilotGlobalApplyTo(t *testing.T) {
 
 func TestRenderRuleFilesTargetFrontmatter(t *testing.T) {
 	srcRoot := t.TempDir()
-	writeTestFile(
+	writeTestRule(
 		t,
-		filepath.Join(srcRoot, "writing.mdc"),
-		"---\ndescription: Writing rules\napplies_to:\n  - \"*.md\"\nalways: false\n---\n\nBody text\n",
+		srcRoot,
+		"writing",
+		"description: Writing rules\napplies_to:\n  - \"*.md\"\nalways: false\n",
+		"Body text\n",
 	)
-	writeTestFile(
+	writeTestRule(
 		t,
-		filepath.Join(srcRoot, "general.mdc"),
-		"---\ndescription: Global rules\napplies_to:\n  - \"**/*\"\nalways: true\n---\n\nGlobal body\n",
+		srcRoot,
+		"general",
+		"description: Global rules\napplies_to:\n  - \"**/*\"\nalways: true\n",
+		"Global body\n",
 	)
 
 	cursorDir := filepath.Join(t.TempDir(), "cursor")
@@ -293,6 +297,58 @@ func TestParseRuleSourceUnclosedFrontmatter(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for unclosed front matter")
 	}
+
+	if !strings.Contains(err.Error(), "missing closing delimiter") {
+		t.Fatalf("ParseRuleSource error = %v, want missing closing delimiter", err)
+	}
+}
+
+func TestParseRuleMetadataRejectsInlineFrontmatter(t *testing.T) {
+	_, err := ParseRuleMetadata(
+		"description: Writing rules\n",
+		"---\ndescription: inline\n---\nBody\n",
+	)
+	if err == nil {
+		t.Fatal("expected error for inline RULE.md front matter")
+	}
+
+	if !strings.Contains(err.Error(), "inline front matter") {
+		t.Fatalf("ParseRuleMetadata error = %v, want inline front matter", err)
+	}
+}
+
+func TestParseSkillMetadataRequiresNameAndDescription(t *testing.T) {
+	meta, err := ParseSkillMetadata("name: writing\ndescription: Use when producing prose.\n")
+	if err != nil {
+		t.Fatalf("ParseSkillMetadata: %v", err)
+	}
+
+	if meta.Name != "writing" || meta.Description != "Use when producing prose." {
+		t.Fatalf("ParseSkillMetadata = %+v", meta)
+	}
+
+	if _, err := ParseSkillMetadata("name: writing\n"); err == nil {
+		t.Fatal("expected missing description error")
+	}
+}
+
+func TestRenderSkillFrontmatterWritesNameAndDescription(t *testing.T) {
+	rendered, err := RenderSkillFrontmatter("writing", "Use when producing prose.", "Body text\n")
+	if err != nil {
+		t.Fatalf("RenderSkillFrontmatter: %v", err)
+	}
+
+	if frontmatterStringField(t, rendered, "name") != "writing" {
+		t.Fatalf("rendered name mismatch:\n%s", rendered)
+	}
+
+	if frontmatterStringField(t, rendered, "description") != "Use when producing prose." {
+		t.Fatalf("rendered description mismatch:\n%s", rendered)
+	}
+
+	if !strings.Contains(rendered, "Body text\n") {
+		t.Fatalf("rendered body missing:\n%s", rendered)
+	}
 }
 
 func TestRuleTargetFormatFromExt(t *testing.T) {
@@ -313,20 +369,12 @@ func TestRuleTargetFormatFromExt(t *testing.T) {
 
 func TestRenderRuleFilesSkillFileHelper(t *testing.T) {
 	srcRoot := t.TempDir()
-	writeTestFile(
+	writeTestRule(
 		t,
-		filepath.Join(srcRoot, "writing.mdc"),
-		strings.Join(
-			[]string{
-				"---",
-				"description: Writing rules",
-				"always: true",
-				"---",
-				"",
-				"See {{.SkillFile \"writing\" \"references/examples.md\"}} for examples.",
-			},
-			"\n",
-		),
+		srcRoot,
+		"writing",
+		"description: Writing rules\nalways: true\n",
+		"See {{.SkillFile \"writing\" \"references/examples.md\"}} for examples.\n",
 	)
 
 	cursorDir := filepath.Join(t.TempDir(), "cursor")

@@ -1,7 +1,3 @@
----
-name: systematic-debugging
-description: Use when a bug, failure, or unexpected result requires diagnosis before a fix can be chosen.
----
 
 # Systematic Debugging
 

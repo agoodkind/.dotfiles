@@ -1,0 +1,12 @@
+description: Code style conventions for JavaScript, TypeScript, Go, Ruby, shell, and cross-language scripts
+applies_to:
+  - "*.js"
+  - "*.jsx"
+  - "*.ts"
+  - "*.tsx"
+  - "*.rb"
+  - "*.sh"
+  - "*.zsh"
+  - "*.bash"
+  - "*.go"
+always: true

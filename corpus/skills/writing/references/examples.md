@@ -1,6 +1,6 @@
 # Writing Examples
 
-These examples accompany the corpus writing rules and match each section heading in `writing.mdc`.
+These examples accompany the corpus writing rules and match each section heading in `writing/RULE.md`.
 
 ## General Rules
 
@@ -210,11 +210,11 @@ Good example:
 
 Bad example:
 
-> Before modifying the writing requirements, open `corpus/rules/writing.mdc`.
+> Before modifying the writing requirements, open `corpus/rules/writing/RULE.md`.
 
 Good example (from a repository-root document):
 
-> Before modifying the writing requirements, read [writing.mdc](corpus/rules/writing.mdc).
+> Before modifying the writing requirements, read [RULE.md](corpus/rules/writing/RULE.md).
 
 Bad example:
 

@@ -1,7 +1,3 @@
----
-name: writing-plans
-description: Use with a specification or requirements for a task with several steps, before changing code.
----
 
 <!-- Source: https://github.com/obra/superpowers/blob/bb92a77741419a4ab5f06e711a283343f1ada0c3/skills/writing-plans/SKILL.md -->
 

@@ -1,7 +1,3 @@
----
-name: executing-plans
-description: Use when implementing an existing plan directly in the current session.
----
 
 # Executing Plans
 

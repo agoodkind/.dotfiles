@@ -1,0 +1,2 @@
+name: enforce-rules
+description: Enforce the mandatory response process, documentation style, and dash-free prose. Use when the user invokes this skill to remind the LLM of the rule files and the dash prohibition before or during a task.

@@ -1,7 +1,3 @@
----
-name: gh-stack
-description: Manages stacked pull requests and splits dependent work into reviewable branches with gh-stack. Use for stack creation, viewing, edits, push, submit, sync, rebase, merge, or checkout, when splitting or isolating work for review, when the user mentions a stack, branch layers, dependent pull requests, or gh stack, or when a stack is checked out.
----
 
 <!-- Source: https://github.com/github/gh-stack/blob/v0.3.0/skills/gh-stack/SKILL.md -->
 

@@ -1,0 +1,4 @@
+description: YOU MUST APPLY these rules to ALL forms of prose, including ANYTHING that uses natural language. That includes code comments, PR descriptions, conversation responses, documentation, etc.
+applies_to:
+  - "**/*"
+always: true

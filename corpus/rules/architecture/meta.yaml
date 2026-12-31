@@ -1,0 +1,4 @@
+description: Rules for declarative configurations and hexagonal systems design
+applies_to:
+  - "**/*"
+always: true

@@ -227,41 +227,71 @@ func renderSourceSkillPlan(
 
 		outputName := cleanName
 		output := skill.Files[fileName]
-		if base, ok := strings.CutSuffix(cleanName, ".tmpl"); ok {
-			outputName = base
-			rootSkillName := ""
-			if filepath.ToSlash(cleanName) == "SKILL.md.tmpl" {
-				rootSkillName = skill.Name
-			}
-
-			rendered, err := renderSourceSkillTemplate(
+		if filepath.ToSlash(cleanName) == "SKILL.md" {
+			rendered, conflict, err := renderManagedSkillMarkdown(
+				skill,
+				dst,
+				outputName,
 				output,
 				style,
 				sourceSet,
 				ruleNames,
 				fileName,
-				rootSkillName,
 			)
 			if err != nil {
 				return renderedSkillPlan{}, err
 			}
 
-			output = rendered
-		}
-
-		if filepath.ToSlash(outputName) == "SKILL.md" {
-			output = injectSkillMarker(output)
-			target := filepath.Join(dst, outputName)
-			if conflict := skillRenderConflict(target); conflict != "" {
+			if conflict != "" {
 				plan.conflicts = append(plan.conflicts, conflict)
 				continue
 			}
+
+			output = rendered
 		}
 
 		plan.files[outputName] = output
 	}
 
 	return plan, nil
+}
+
+func renderManagedSkillMarkdown(
+	skill SkillSource,
+	dst string,
+	outputName string,
+	output string,
+	style SkillRefStyle,
+	sourceSet CorpusSourceSet,
+	ruleNames []string,
+	fileName string,
+) (string, string, error) {
+	if strings.Contains(output, "{{.") {
+		rendered, err := renderSourceSkillTemplate(
+			output,
+			style,
+			sourceSet,
+			ruleNames,
+			fileName,
+			skill.Name,
+		)
+		if err != nil {
+			return "", "", err
+		}
+
+		output = rendered
+	}
+
+	withFrontmatter, err := RenderSkillFrontmatter(skill.Name, skill.Description, output)
+	if err != nil {
+		slog.Warn("compilation: rendering skill front matter", "skill", skill.Name, "err", err)
+
+		return "", "", fmt.Errorf("rendering skill %s front matter: %w", skill.Name, err)
+	}
+
+	output = injectSkillMarker(withFrontmatter)
+
+	return output, skillRenderConflict(filepath.Join(dst, outputName)), nil
 }
 
 type sourceSkillTemplateData struct {
@@ -428,24 +458,12 @@ func (d *sourceSkillTemplateData) readBody(ref sourceBodyRef) (sourceBody, error
 			return sourceBody{}, fmt.Errorf("unknown skill body %q", ref.name)
 		}
 
-		content, ok := skill.Files["SKILL.md.tmpl"]
-		isTemplate := ok
-		if !ok {
-			content, ok = skill.Files["SKILL.md"]
-		}
-
+		content, ok := skill.Files["SKILL.md"]
 		if !ok {
 			return sourceBody{}, fmt.Errorf("skill body %q has no SKILL.md source", ref.name)
 		}
 
-		_, body, err := parseSkillDocument(content)
-		if err != nil {
-			slog.Warn("compilation: parsing embedded skill body", "skill", ref.name, "err", err)
-
-			return sourceBody{}, fmt.Errorf("parsing skill body %q: %w", ref.name, err)
-		}
-
-		return sourceBody{content: body, isTemplate: isTemplate}, nil
+		return sourceBody{content: content, isTemplate: strings.Contains(content, "{{.")}, nil
 	default:
 		return sourceBody{}, fmt.Errorf("unknown body kind %q", ref.kind)
 	}
