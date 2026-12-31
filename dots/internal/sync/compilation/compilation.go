@@ -466,6 +466,10 @@ var (
 )
 
 func skillRenderConflict(target string) string {
+	if isSymlink(target) || isSymlink(filepath.Dir(target)) {
+		return ""
+	}
+
 	existing, err := os.ReadFile(filepath.Clean(target))
 	if err != nil {
 		return ""
