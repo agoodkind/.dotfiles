@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 func RenderRuleFiles(
@@ -105,33 +104,16 @@ func loadRuleSourceSetForTest(rulesDir string) (CorpusSourceSet, error) {
 	}
 
 	for _, entry := range entries {
-		if entry.IsDir() {
-			rule, err := loadRuleDirForTest(filepath.Join(rulesDir, entry.Name()), entry.Name())
-			if err != nil {
-				return sourceSet, err
-			}
-
-			sourceSet.Rules[entry.Name()] = rule
-
+		if !entry.IsDir() {
 			continue
 		}
 
-		if filepath.Ext(entry.Name()) != ".mdc" {
-			continue
-		}
-
-		content, err := os.ReadFile(filepath.Clean(filepath.Join(rulesDir, entry.Name())))
+		rule, err := loadRuleDirForTest(filepath.Join(rulesDir, entry.Name()), entry.Name())
 		if err != nil {
-			return sourceSet, fmt.Errorf("reading test rule %s: %w", entry.Name(), err)
+			return sourceSet, err
 		}
 
-		rule, err := ParseRuleSource(string(content))
-		if err != nil {
-			return sourceSet, fmt.Errorf("parsing test rule %s: %w", entry.Name(), err)
-		}
-
-		name := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
-		sourceSet.Rules[name] = rule
+		sourceSet.Rules[entry.Name()] = rule
 	}
 
 	return sourceSet, nil
@@ -157,50 +139,6 @@ func loadRuleDirForTest(ruleDir string, name string) (RuleSource, error) {
 }
 
 func loadSkillSourceForTest(skillDir string, name string) (SkillSource, error) {
-	metaPath := filepath.Join(skillDir, "meta.yaml")
-	if _, err := os.Stat(metaPath); err == nil {
-		return loadSkillSidecarForTest(skillDir, name)
-	}
-
-	files := make(map[string]string)
-	if err := readSkillFilesForTest(skillDir, "", files); err != nil {
-		return SkillSource{}, err
-	}
-
-	content, ok := files["SKILL.md"]
-	if !ok {
-		content, ok = files["SKILL.md.tmpl"]
-		if ok {
-			delete(files, "SKILL.md.tmpl")
-			files["SKILL.md"] = content
-		}
-	}
-
-	if !ok {
-		return SkillSource{}, fmt.Errorf("test skill %s has no SKILL.md source", name)
-	}
-
-	meta, body, err := parseSkillDocument(content)
-	if err != nil {
-		return SkillSource{}, fmt.Errorf("parsing test skill %s: %w", name, err)
-	}
-
-	files["SKILL.md"] = body
-
-	description := strings.TrimSpace(meta.Description)
-	if description == "" {
-		description = name
-	}
-
-	skillName := strings.TrimSpace(meta.Name)
-	if skillName == "" {
-		skillName = name
-	}
-
-	return SkillSource{Name: skillName, Description: description, Files: files}, nil
-}
-
-func loadSkillSidecarForTest(skillDir string, name string) (SkillSource, error) {
 	metaYAML, err := os.ReadFile(filepath.Clean(filepath.Join(skillDir, "meta.yaml")))
 	if err != nil {
 		return SkillSource{}, fmt.Errorf("reading test skill metadata %s: %w", name, err)

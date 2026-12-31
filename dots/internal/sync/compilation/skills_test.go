@@ -22,15 +22,16 @@ func setupAgentSource(t *testing.T) (skillsDir string) {
 	t.Helper()
 	root := t.TempDir()
 	rulesDir := filepath.Join(root, "rules")
-	writeTestFile(
-		t,
-		filepath.Join(rulesDir, "general.mdc"),
-		"---\ndescription: g\n---\ngeneral body\n",
-	)
-	writeTestFile(t, filepath.Join(rulesDir, "code.mdc"), "---\ndescription: c\n---\ncode body\n")
+	writeTestRule(t, rulesDir, "general", "description: g\n", "general body\n")
+	writeTestRule(t, rulesDir, "code", "description: c\n", "code body\n")
 	skillsDir = filepath.Join(root, "skills")
-	skillBody := "---\nname: enforce-rules\ndescription: d\n---\n\nRead:\n\n{{.Rules}}\n\nOne: {{.Rule \"code\"}}\n"
-	writeTestFile(t, filepath.Join(skillsDir, "enforce-rules", "SKILL.md.tmpl"), skillBody)
+	writeTestSkill(
+		t,
+		skillsDir,
+		"enforce-rules",
+		"d",
+		"\nRead:\n\n{{.Rules}}\n\nOne: {{.Rule \"code\"}}\n",
+	)
 
 	return skillsDir
 }
@@ -236,7 +237,7 @@ func TestRenderSkillDirsReplacesSymlinkedSkillDir(t *testing.T) {
 		t.Errorf("rendered skill still contains unexpanded token:\n%s", string(rendered))
 	}
 
-	source, err := os.ReadFile(filepath.Join(src, "enforce-rules", "SKILL.md.tmpl"))
+	source, err := os.ReadFile(filepath.Join(src, "enforce-rules", "SKILL.md"))
 	if err != nil {
 		t.Fatalf("reading source skill: %v", err)
 	}
@@ -258,7 +259,7 @@ func TestRenderSkillDirsReplacesSymlinkTarget(t *testing.T) {
 	}
 
 	link := filepath.Join(dst, "enforce-rules", "SKILL.md")
-	if err := os.Symlink(filepath.Join(src, "enforce-rules", "SKILL.md.tmpl"), link); err != nil {
+	if err := os.Symlink(filepath.Join(src, "enforce-rules", "SKILL.md"), link); err != nil {
 		t.Fatalf("creating symlink: %v", err)
 	}
 
@@ -287,17 +288,9 @@ func TestRenderSkillDirsReplacesSymlinkTarget(t *testing.T) {
 
 func TestRenderSkillDirsTemplateParseError(t *testing.T) {
 	root := t.TempDir()
-	writeTestFile(
-		t,
-		filepath.Join(root, "rules", "code.mdc"),
-		"---\ndescription: c\n---\ncode body\n",
-	)
+	writeTestRule(t, filepath.Join(root, "rules"), "code", "description: c\n", "code body\n")
 	skillsDir := filepath.Join(root, "skills")
-	writeTestFile(
-		t,
-		filepath.Join(skillsDir, "broken", "SKILL.md.tmpl"),
-		"---\nname: broken\n---\n\n{{.Rule \"code\"\n",
-	)
+	writeTestSkill(t, skillsDir, "broken", "d", "\n{{.Rule \"code\"\n")
 
 	dst := filepath.Join(t.TempDir(), "skills")
 	if err := RenderSkillDirs(skillsDir, dst, SkillRefMDC); err == nil {
@@ -307,17 +300,9 @@ func TestRenderSkillDirsTemplateParseError(t *testing.T) {
 
 func TestRenderSkillDirsSkillLink(t *testing.T) {
 	root := t.TempDir()
-	writeTestFile(
-		t,
-		filepath.Join(root, "rules", "code.mdc"),
-		"---\ndescription: c\n---\ncode body\n",
-	)
+	writeTestRule(t, filepath.Join(root, "rules"), "code", "description: c\n", "code body\n")
 	skillsDir := filepath.Join(root, "skills")
-	writeTestFile(
-		t,
-		filepath.Join(skillsDir, "split-to-prs", "SKILL.md.tmpl"),
-		"---\nname: split-to-prs\ndescription: d\n---\n\nSee {{.Skill \"shared\"}}.\n",
-	)
+	writeTestSkill(t, skillsDir, "split-to-prs", "d", "\nSee {{.Skill \"shared\"}}.\n")
 	dst := filepath.Join(t.TempDir(), "skills")
 	if err := RenderSkillDirs(skillsDir, dst, SkillRefMDC); err != nil {
 		t.Fatalf("RenderSkillDirs: %v", err)
@@ -384,12 +369,8 @@ func TestRenderRuleTemplatePassthrough(t *testing.T) {
 
 func TestRenderRuleFiles(t *testing.T) {
 	srcRoot := t.TempDir()
-	writeTestFile(
-		t,
-		filepath.Join(srcRoot, "general.mdc"),
-		"---\ndescription: g\n---\ngeneral body\n",
-	)
-	writeTestFile(t, filepath.Join(srcRoot, "code.mdc"), "---\ndescription: c\n---\ncode body\n")
+	writeTestRule(t, srcRoot, "general", "description: g\n", "general body\n")
+	writeTestRule(t, srcRoot, "code", "description: c\n", "code body\n")
 
 	dst := filepath.Join(t.TempDir(), "rules")
 	stale := filepath.Join(dst, "old.mdc")
@@ -424,14 +405,13 @@ func TestRenderRuleFiles(t *testing.T) {
 func TestRenderSkillDirsRuleBodyTransclusion(t *testing.T) {
 	root := t.TempDir()
 	rulesDir := filepath.Join(root, "rules")
-	writeTestFile(
+	writeTestRule(
 		t,
-		filepath.Join(rulesDir, "writing.mdc"),
+		rulesDir,
+		"writing",
+		"description: Writing rules\n",
 		strings.Join(
 			[]string{
-				"---",
-				"description: Writing rules",
-				"---",
 				"",
 				"# Writing rule",
 				"",
@@ -443,10 +423,12 @@ func TestRenderSkillDirsRuleBodyTransclusion(t *testing.T) {
 		),
 	)
 	skillsDir := filepath.Join(root, "skills")
-	writeTestFile(
+	writeTestSkill(
 		t,
-		filepath.Join(skillsDir, "enforce-rules", "SKILL.md.tmpl"),
-		"---\nname: enforce-rules\ndescription: d\n---\n\n## Writing\n\n{{.RuleBody \"writing\"}}\n",
+		skillsDir,
+		"enforce-rules",
+		"d",
+		"\n## Writing\n\n{{.RuleBody \"writing\"}}\n",
 	)
 	dst := filepath.Join(t.TempDir(), "skills")
 	if err := RenderSkillDirs(skillsDir, dst, SkillRefMDC); err != nil {
@@ -491,21 +473,27 @@ func TestRenderSkillDirsRuleBodyTransclusion(t *testing.T) {
 
 func TestRenderSkillDirsSkillBodyTransclusion(t *testing.T) {
 	root := t.TempDir()
-	writeTestFile(
+	writeTestRule(
 		t,
-		filepath.Join(root, "rules", "writing.mdc"),
-		"---\ndescription: writing\n---\nWriting guidance.\n",
+		filepath.Join(root, "rules"),
+		"writing",
+		"description: writing\n",
+		"Writing guidance.\n",
 	)
 	skillsDir := filepath.Join(root, "skills")
-	writeTestFile(
+	writeTestSkill(
 		t,
-		filepath.Join(skillsDir, "shared", "SKILL.md.tmpl"),
-		"---\nname: shared\ndescription: shared guidance\n---\n\nShared body.\n\n{{.RuleBody \"writing\"}}\n",
+		skillsDir,
+		"shared",
+		"shared guidance",
+		"\nShared body.\n\n{{.RuleBody \"writing\"}}\n",
 	)
-	writeTestFile(
+	writeTestSkill(
 		t,
-		filepath.Join(skillsDir, "root", "SKILL.md.tmpl"),
-		"---\nname: root\ndescription: root guidance\n---\n\nRoot body.\n\n{{.SkillBody \"shared\"}}\n",
+		skillsDir,
+		"root",
+		"root guidance",
+		"\nRoot body.\n\n{{.SkillBody \"shared\"}}\n",
 	)
 
 	dst := filepath.Join(t.TempDir(), "skills")
@@ -544,20 +532,26 @@ func TestRenderSkillDirsSkillBodyTransclusion(t *testing.T) {
 func TestRenderSkillDirsSkillBodyPreservesMarkdownWhitespace(t *testing.T) {
 	root := t.TempDir()
 	skillsDir := filepath.Join(root, "skills")
-	writeTestFile(
+	writeTestSkill(
 		t,
-		filepath.Join(skillsDir, "plain", "SKILL.md"),
-		"---\nname: plain\ndescription: plain guidance\n---\n    Keep {{ example }} literal.\n\nPlain hard break.  \n",
+		skillsDir,
+		"plain",
+		"plain guidance",
+		"    Keep {{ example }} literal.\n\nPlain hard break.  \n",
 	)
-	writeTestFile(
+	writeTestSkill(
 		t,
-		filepath.Join(skillsDir, "templated", "SKILL.md.tmpl"),
-		"---\nname: templated\ndescription: templated guidance\n---\n    Link to {{.Skill \"root\"}}.\n\nTemplated hard break.  \n",
+		skillsDir,
+		"templated",
+		"templated guidance",
+		"    Link to {{.Skill \"root\"}}.\n\nTemplated hard break.  \n",
 	)
-	writeTestFile(
+	writeTestSkill(
 		t,
-		filepath.Join(skillsDir, "root", "SKILL.md.tmpl"),
-		"---\nname: root\ndescription: root guidance\n---\n\nBefore plain\n{{.SkillBody \"plain\"}}After plain\n\nBefore templated\n{{.SkillBody \"templated\"}}After templated\n",
+		skillsDir,
+		"root",
+		"root guidance",
+		"\nBefore plain\n{{.SkillBody \"plain\"}}After plain\n\nBefore templated\n{{.SkillBody \"templated\"}}After templated\n",
 	)
 
 	dst := filepath.Join(t.TempDir(), "skills")
@@ -647,15 +641,19 @@ func TestRenderSkillDirsBodyEmbeddingRejectsCycles(t *testing.T) {
 				root := t.TempDir()
 
 				for name, body := range testCase.rules {
-					content := "---\ndescription: test rule\n---\n" + body + "\n"
-					writeTestFile(t, filepath.Join(root, "rules", name+".mdc"), content)
+					writeTestRule(
+						t,
+						filepath.Join(root, "rules"),
+						name,
+						"description: test rule\n",
+						body+"\n",
+					)
 				}
 
 				skillsDir := filepath.Join(root, "skills")
 
 				for name, body := range testCase.skills {
-					content := "---\nname: " + name + "\ndescription: test skill\n---\n\n" + body + "\n"
-					writeTestFile(t, filepath.Join(skillsDir, name, "SKILL.md.tmpl"), content)
+					writeTestSkill(t, skillsDir, name, "test skill", "\n"+body+"\n")
 				}
 
 				dst := filepath.Join(t.TempDir(), "skills")
@@ -694,8 +692,13 @@ func TestRenderSkillDirsSkillBodyRejectsInvalidNames(t *testing.T) {
 			func(t *testing.T) {
 				root := t.TempDir()
 				skillsDir := filepath.Join(root, "skills")
-				content := "---\nname: root\ndescription: test skill\n---\n\n{{.SkillBody \"" + testCase.reference + "\"}}\n"
-				writeTestFile(t, filepath.Join(skillsDir, "root", "SKILL.md.tmpl"), content)
+				writeTestSkill(
+					t,
+					skillsDir,
+					"root",
+					"test skill",
+					"\n{{.SkillBody \""+testCase.reference+"\"}}\n",
+				)
 
 				err := RenderSkillDirs(skillsDir, filepath.Join(t.TempDir(), "skills"), SkillRefMDC)
 				if err == nil {
@@ -714,17 +717,9 @@ func TestRenderSkillDirsSkillBodyRejectsInvalidNames(t *testing.T) {
 
 func TestRenderSkillDirsRuleBodyMissing(t *testing.T) {
 	root := t.TempDir()
-	writeTestFile(
-		t,
-		filepath.Join(root, "rules", "code.mdc"),
-		"---\ndescription: c\n---\ncode body\n",
-	)
+	writeTestRule(t, filepath.Join(root, "rules"), "code", "description: c\n", "code body\n")
 	skillsDir := filepath.Join(root, "skills")
-	writeTestFile(
-		t,
-		filepath.Join(skillsDir, "broken", "SKILL.md.tmpl"),
-		"---\nname: broken\ndescription: d\n---\n\n{{.RuleBody \"missing\"}}\n",
-	)
+	writeTestSkill(t, skillsDir, "broken", "d", "\n{{.RuleBody \"missing\"}}\n")
 	dst := filepath.Join(t.TempDir(), "skills")
 	err := RenderSkillDirs(skillsDir, dst, SkillRefMDC)
 	if err == nil {
@@ -738,17 +733,9 @@ func TestRenderSkillDirsRuleBodyMissing(t *testing.T) {
 
 func TestRenderSkillDirsRuleBodyRejectsTraversal(t *testing.T) {
 	root := t.TempDir()
-	writeTestFile(
-		t,
-		filepath.Join(root, "rules", "code.mdc"),
-		"---\ndescription: c\n---\ncode body\n",
-	)
+	writeTestRule(t, filepath.Join(root, "rules"), "code", "description: c\n", "code body\n")
 	skillsDir := filepath.Join(root, "skills")
-	writeTestFile(
-		t,
-		filepath.Join(skillsDir, "broken", "SKILL.md.tmpl"),
-		"---\nname: broken\ndescription: d\n---\n\n{{.RuleBody \"../secrets\"}}\n",
-	)
+	writeTestSkill(t, skillsDir, "broken", "d", "\n{{.RuleBody \"../secrets\"}}\n")
 	dst := filepath.Join(t.TempDir(), "skills")
 	err := RenderSkillDirs(skillsDir, dst, SkillRefMDC)
 	if err == nil {
@@ -762,16 +749,14 @@ func TestRenderSkillDirsRuleBodyRejectsTraversal(t *testing.T) {
 
 func TestRenderRulesForUpload(t *testing.T) {
 	srcRoot := t.TempDir()
-	writeTestFile(
+	writeTestRule(
 		t,
-		filepath.Join(srcRoot, "writing.mdc"),
-		"---\ndescription: Writing rules\n---\n\nSee {{.Skill \"make-readable\"}} for help.\n",
+		srcRoot,
+		"writing",
+		"description: Writing rules\n",
+		"\nSee {{.Skill \"make-readable\"}} for help.\n",
 	)
-	writeTestFile(
-		t,
-		filepath.Join(srcRoot, "general.mdc"),
-		"---\ndescription: Global rules\n---\n\nGlobal body\n",
-	)
+	writeTestRule(t, srcRoot, "general", "description: Global rules\n", "\nGlobal body\n")
 
 	style := RuleRenderStyle{SkillsRelDir: "../skills"}
 	rules, err := RenderRulesForUpload(srcRoot, style)
