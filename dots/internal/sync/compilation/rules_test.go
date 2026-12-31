@@ -310,3 +310,132 @@ func TestRuleTargetFormatFromExt(t *testing.T) {
 		t.Error("RuleTargetFormatFromExt(.txt) expected error, got nil")
 	}
 }
+
+func TestRenderRuleFilesSkillFileHelper(t *testing.T) {
+	srcRoot := t.TempDir()
+	writeTestFile(
+		t,
+		filepath.Join(srcRoot, "writing.mdc"),
+		strings.Join(
+			[]string{
+				"---",
+				"description: Writing rules",
+				"always: true",
+				"---",
+				"",
+				"See {{.SkillFile \"writing\" \"references/examples.md\"}} for examples.",
+			},
+			"\n",
+		),
+	)
+
+	cursorDir := filepath.Join(t.TempDir(), "cursor")
+	if err := RenderRuleFiles(
+		srcRoot,
+		cursorDir,
+		".mdc",
+		RuleTargetCursor,
+		RuleRenderStyle{SkillsRelDir: "../../.agents/skills", Harness: "cursor"},
+	); err != nil {
+		t.Fatalf("RenderRuleFiles cursor: %v", err)
+	}
+
+	cursorGot, err := os.ReadFile(filepath.Join(cursorDir, "writing.mdc"))
+	if err != nil {
+		t.Fatalf("reading cursor rule: %v", err)
+	}
+
+	wantCursor := "[references/examples.md](../../.agents/skills/writing/references/examples.md)"
+	if !strings.Contains(string(cursorGot), wantCursor) {
+		t.Errorf("cursor rule missing SkillFile link %q:\n%s", wantCursor, cursorGot)
+	}
+
+	claudeDir := filepath.Join(t.TempDir(), "claude")
+	if err := RenderRuleFiles(
+		srcRoot,
+		claudeDir,
+		".md",
+		RuleTargetClaude,
+		RuleRenderStyle{SkillsRelDir: "../skills", Harness: "claude"},
+	); err != nil {
+		t.Fatalf("RenderRuleFiles claude: %v", err)
+	}
+
+	claudeGot, err := os.ReadFile(filepath.Join(claudeDir, "writing.md"))
+	if err != nil {
+		t.Fatalf("reading claude rule: %v", err)
+	}
+
+	wantClaude := "[references/examples.md](../skills/writing/references/examples.md)"
+	if !strings.Contains(string(claudeGot), wantClaude) {
+		t.Errorf("claude rule missing SkillFile link %q:\n%s", wantClaude, claudeGot)
+	}
+
+	docPath := filepath.Join(t.TempDir(), "AGENTS.md")
+	sourceSet := CorpusSourceSet{
+		Rules: map[string]RuleSource{
+			"writing": {
+				Description: "Writing rules",
+				Always:      true,
+				Body:        "See {{.SkillFile \"writing\" \"references/examples.md\"}} for examples.",
+			},
+		},
+	}
+	if _, err := RenderRulesAsInstructionDocFromSourceSet(
+		sourceSet,
+		docPath,
+		"Codex Instructions",
+		RuleRenderStyle{SkillsRelDir: "../.agents/skills", Harness: "codex"},
+	); err != nil {
+		t.Fatalf("RenderRulesAsInstructionDocFromSourceSet: %v", err)
+	}
+
+	docGot, err := os.ReadFile(docPath)
+	if err != nil {
+		t.Fatalf("reading instruction doc: %v", err)
+	}
+
+	wantDoc := "[references/examples.md](../.agents/skills/writing/references/examples.md)"
+	if !strings.Contains(string(docGot), wantDoc) {
+		t.Errorf("instruction doc missing SkillFile link %q:\n%s", wantDoc, docGot)
+	}
+}
+
+func TestRenderRuleTemplateSkillFileErrors(t *testing.T) {
+	testCases := []struct {
+		name  string
+		body  string
+		style RuleRenderStyle
+	}{
+		{
+			name:  "empty skills dir",
+			body:  `{{.SkillFile "writing" "references/examples.md"}}`,
+			style: RuleRenderStyle{},
+		},
+		{
+			name:  "traversal in relPath",
+			body:  `{{.SkillFile "writing" "../secret.md"}}`,
+			style: RuleRenderStyle{SkillsRelDir: "../skills"},
+		},
+		{
+			name:  "traversal in skill name",
+			body:  `{{.SkillFile "../writing" "references/examples.md"}}`,
+			style: RuleRenderStyle{SkillsRelDir: "../skills"},
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(
+			testCase.name,
+			func(t *testing.T) {
+				if _, err := renderRuleTemplate(
+					testCase.body,
+					testCase.style,
+					"writing",
+				); err == nil {
+					t.Fatalf("expected error for %s, got nil", testCase.name)
+				}
+			},
+		)
+	}
+}

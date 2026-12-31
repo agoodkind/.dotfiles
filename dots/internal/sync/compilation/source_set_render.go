@@ -265,12 +265,13 @@ func renderSourceSkillPlan(
 }
 
 type sourceSkillTemplateData struct {
-	style     SkillRefStyle
-	sourceSet CorpusSourceSet
-	ruleNames []string
-	execErr   *error
-	stack     []sourceBodyRef
-	active    map[sourceBodyRef]int
+	style         SkillRefStyle
+	sourceSet     CorpusSourceSet
+	ruleNames     []string
+	rootSkillName string
+	execErr       *error
+	stack         []sourceBodyRef
+	active        map[sourceBodyRef]int
 }
 
 type sourceBodyKind string
@@ -299,6 +300,31 @@ func (d *sourceSkillTemplateData) Rules() string {
 }
 func (d *sourceSkillTemplateData) Rule(name string) string  { return renderRuleLink(d.style, name) }
 func (d *sourceSkillTemplateData) Skill(name string) string { return renderSkillSiblingLink(name) }
+
+// SkillFile renders a relative link to a file inside a skill directory.
+//
+// Skill templates and embedded rule bodies call SkillFile so links resolve
+// relative to the active skill directory.
+//
+// Example:
+//
+//	{{.SkillFile "writing" "references/examples.md"}}
+func (d *sourceSkillTemplateData) SkillFile(name string, relPath string) string {
+	cleanRel, err := validateSkillFileArgs(name, relPath)
+	if err != nil {
+		d.setError(err)
+
+		return ""
+	}
+
+	if name == d.rootSkillName {
+		return fmt.Sprintf("[%s](%s)", cleanRel, cleanRel)
+	}
+
+	targetPath := filepath.ToSlash(filepath.Join("..", name, cleanRel))
+
+	return fmt.Sprintf("[%s](%s)", cleanRel, targetPath)
+}
 
 // For reports whether the active render harness matches one of the supplied
 // names.
@@ -458,12 +484,13 @@ func renderSourceSkillTemplate(
 
 	var execErr error
 	data := &sourceSkillTemplateData{
-		style:     style,
-		sourceSet: sourceSet,
-		ruleNames: ruleNames,
-		execErr:   &execErr,
-		stack:     make([]sourceBodyRef, 0),
-		active:    make(map[sourceBodyRef]int),
+		style:         style,
+		sourceSet:     sourceSet,
+		ruleNames:     ruleNames,
+		rootSkillName: rootSkillName,
+		execErr:       &execErr,
+		stack:         make([]sourceBodyRef, 0),
+		active:        make(map[sourceBodyRef]int),
 	}
 	if rootSkillName != "" {
 		data.push(sourceBodyRef{

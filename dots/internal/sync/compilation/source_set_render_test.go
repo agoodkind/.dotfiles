@@ -640,3 +640,85 @@ func TestRenderRulesAsInstructionDocFromSourceSetRemovesManagedOutputWhenNoRuleI
 		t.Fatalf("managed instruction document still exists: %v", err)
 	}
 }
+
+func TestRenderSkillDirsFromSourceSetRuleBodySkillFileLinks(t *testing.T) {
+	sourceSet := CorpusSourceSet{
+		Rules: map[string]RuleSource{
+			"writing": {
+				Description: "Writing rules",
+				Always:      true,
+				Body:        "See {{.SkillFile \"writing\" \"references/examples.md\"}}.\n",
+			},
+		},
+		Skills: map[string]SkillSource{
+			"writing": {
+				Name: "writing",
+				Files: map[string]string{
+					"SKILL.md.tmpl": "---\nname: writing\ndescription: d\n---\n\n{{.RuleBody \"writing\"}}\n",
+				},
+			},
+			"enforce-rules": {
+				Name: "enforce-rules",
+				Files: map[string]string{
+					"SKILL.md.tmpl": "---\nname: enforce-rules\ndescription: d\n---\n\n{{.RuleBody \"writing\"}}\n",
+				},
+			},
+		},
+		Agents: map[string]AgentSource{},
+	}
+
+	dst := filepath.Join(t.TempDir(), "skills")
+	if _, err := RenderSkillDirsFromSourceSet(sourceSet, dst, SkillRefMDC); err != nil {
+		t.Fatalf("RenderSkillDirsFromSourceSet() returned error: %v", err)
+	}
+
+	writingGot, err := os.ReadFile(filepath.Join(dst, "writing", "SKILL.md"))
+	if err != nil {
+		t.Fatalf("os.ReadFile() failed for writing skill: %v", err)
+	}
+
+	wantSelf := "See [references/examples.md](references/examples.md)."
+	if !strings.Contains(string(writingGot), wantSelf) {
+		t.Errorf("writing skill omitted self-relative link %q:\n%s", wantSelf, writingGot)
+	}
+
+	enforceGot, err := os.ReadFile(filepath.Join(dst, "enforce-rules", "SKILL.md"))
+	if err != nil {
+		t.Fatalf("os.ReadFile() failed for enforce-rules skill: %v", err)
+	}
+
+	wantSibling := "See [references/examples.md](../writing/references/examples.md)."
+	if !strings.Contains(string(enforceGot), wantSibling) {
+		t.Errorf(
+			"enforce-rules skill omitted sibling-relative link %q:\n%s",
+			wantSibling,
+			enforceGot,
+		)
+	}
+}
+
+func TestRenderSkillDirsFromSourceSetSkillFileRejectsTraversal(t *testing.T) {
+	sourceSet := CorpusSourceSet{
+		Rules: map[string]RuleSource{
+			"writing": {
+				Description: "Writing rules",
+				Always:      true,
+				Body:        "See {{.SkillFile \"writing\" \"../secret.md\"}}.\n",
+			},
+		},
+		Skills: map[string]SkillSource{
+			"writing": {
+				Name: "writing",
+				Files: map[string]string{
+					"SKILL.md.tmpl": "---\nname: writing\ndescription: d\n---\n\n{{.RuleBody \"writing\"}}\n",
+				},
+			},
+		},
+		Agents: map[string]AgentSource{},
+	}
+
+	dst := filepath.Join(t.TempDir(), "skills")
+	if _, err := RenderSkillDirsFromSourceSet(sourceSet, dst, SkillRefMDC); err == nil {
+		t.Fatal("RenderSkillDirsFromSourceSet() accepted traversal in SkillFile")
+	}
+}
