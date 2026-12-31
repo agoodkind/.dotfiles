@@ -6,31 +6,31 @@
 
 #### Bad
 
-One `release.yml` workflow triggers on both `push` and `pull_request` and gates jobs with `if: ${{ github.event_name == 'pull_request' && github.event.label.name == 'preview' || needs.prepare.result == 'success' }}`.
+One `deploy.yml` workflow triggers on `schedule`, `workflow_dispatch`, and tag pushes, gating staging and production jobs with `if: ${{ github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/v') }}` and step-level `if:` checks.
 
 #### Good
 
-Separate `release.yml` (`on: push`) and `pr-preview.yml` (`on: pull_request: types: [labeled]`) workflows each call one shared reusable workflow without `if:` branches.
+Separate `nightly-staging.yml` (`on: schedule`) and `tag-production.yml` (`on: push: tags: ['v*']`) workflows each call one shared reusable `_deploy.yml` workflow with explicit inputs and no `if:` branches.
 
-### Inline shell blocks and custom API scripts
+### Inline shell blocks and custom wrapper scripts
 
 #### Bad
 
-Workflow files contain large `run: |` shell blocks or custom `sync.mjs` and `package.rb` scripts that wrap REST calls with `curl`, probe runner CPU counts in bash, or install build tools imperatively at job start.
+A CI workflow embeds a 40-line `run: |` block that calls `curl` to post a deployment status, installs CLI packages with `apt-get` at job start, and runs a custom `upload.py` script to archive and cache build outputs.
 
 #### Good
 
-Workflows use declarative actions (`octokit/request-action`, `actions/cache`), native tool flags (`cargo --jobs default`), tooling installed in the build `Dockerfile`, and build commands declared in `compose.release.yaml`.
+The workflow uses maintained declarative actions (`actions/cache`, `actions/upload-artifact`, `octokit/request-action`), installs CLI tools inside the builder `Dockerfile`, and declares the build command in `compose.ci.yaml`.
 
 ### Loops, repeated callers, and hardcoded lists
 
 #### Bad
 
-A workflow runs a shell `for` loop to sign artifacts across `amd64` and `arm64`, invokes a multi-job reusable workflow separately for each library package, or hardcodes a package list (`go test ./pkg/a ./pkg/b`) in Compose.
+A workflow runs a bash `for` loop over `us-east`, `eu-west`, and `ap-south` to validate Helm charts, repeats six separate reusable-workflow calls for six small library packages, or hardcodes a directory list (`pytest tests/auth tests/cart tests/search`) in a runner configuration.
 
 #### Good
 
-A workflow uses `strategy.matrix` over target architectures or library modules calling one shared check action, and Compose uses native selectors such as `go test -tags integration ./...`.
+The workflow uses `strategy.matrix` over regions or library packages calling one shared validation action, and test runners use native selectors such as `pytest -m smoke` or `go test -tags smoke ./...`.
 
 ## Hexagonal systems design
 
@@ -38,28 +38,28 @@ A workflow uses `strategy.matrix` over target architectures or library modules c
 
 #### Bad
 
-A `core/` module mixes database drivers, message-broker clients, or CGO bindings alongside domain types and services, or couples cache-freshness rules directly to system clocks, disk I/O, and HTTP clients.
+A `pricing/` core package imports SQL drivers, Redis clients, and system `time.Now()` directly inside discount and cancellation rules, forcing every caller and unit test to inherit database drivers and external I/O.
 
 #### Good
 
-A pure `core/` module contains domain types, port interfaces (`OrderReader`, `OrderRepository`), and in-memory decision logic, while separate `adapters/postgres`, `adapters/sqs`, and `adapters/http` modules depend inward on `core/` only.
+A pure `pricing/` core module defines domain types, port interfaces (`RateStore`, `Clock`, `ExchangeRateFeed`), and in-memory pricing rules, while separate `adapters/postgres`, `adapters/redis`, and `adapters/fxhttp` modules depend inward on `pricing/` only.
 
 ### Generic boundary hygiene
 
 #### Bad
 
-A shared `internal/runtime/sessions.go` boundary file performs `ProviderAlpha` and `ProviderBeta` parameter normalization while wiring RPC calls.
+A shared `checkout/dispatcher.go` boundary file translates Stripe currency rounding and PayPal webhook status codes inline before calling the payment interface.
 
 #### Good
 
-The `internal/runtime/sessions.go` boundary passes typed launch intent without interpreting provider policy, and `adapters/provider_alpha` and `adapters/provider_beta` perform provider-specific normalization.
+The `checkout/dispatcher.go` boundary passes typed `ChargeRequest` values without vendor branching, and `adapters/stripe` and `adapters/paypal` handle provider-specific rounding and status translation.
 
 ### Infrastructure ports and workspace boundaries
 
 #### Bad
 
-One cluster workspace installs a certificate controller inline while a tenant workload workspace (`billing-api`) stores DNS provider tokens, or sibling infrastructure workspaces import one another to share a naming prefix.
+One environment workspace installs a log-forwarding agent inline while an application workspace (`catalog-api`) embeds object-storage credentials directly, or sibling `payments` and `shipping` infrastructure workspaces import each other's state to share a naming convention.
 
 #### Good
 
-Each cluster's wiring file instantiates a reusable `modules/kubernetes/tls-issuer` module that exposes a standard `ClusterIssuer` port so workloads declare only a `Certificate`, and each workspace imports a dedicated leaf module independently for shared prefixes.
+Each cluster workspace instantiates a reusable `modules/observability/log-sink` module that exposes a standard log-destination contract so application workloads declare only a log stream name without storage credentials, and each workspace imports a standalone `modules/naming` leaf module independently.
