@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"testing"
 
+	"goodkind.io/.dotfiles/internal/sync/platform"
 	"goodkind.io/.dotfiles/internal/telemetry"
 )
 
@@ -144,6 +145,8 @@ func TestSyncRecordsAppliedRevisionAndWeeklyMaintenance(t *testing.T) {
 	defer logger.Close()
 
 	failure := errors.New("plugin update failed")
+
+	packages := errors.Join(platform.PackageErrors{errors.New("upgrade failed")})
 	for _, test := range []struct {
 		name       string
 		options    Options
@@ -157,6 +160,9 @@ func TestSyncRecordsAppliedRevisionAndWeeklyMaintenance(t *testing.T) {
 		{"offline", Options{Mode: Extensive, SkipNetwork: true}, nil, false, 2},
 		{"dry", Options{Mode: Extensive, DryRun: true}, nil, false, 0},
 		{"failed", Options{Mode: Extensive}, failure, false, 2},
+		{"package failed", Options{Mode: Extensive}, packages, true, 2},
+		{"mixed failures", Options{Mode: Extensive}, errors.Join(packages, failure), false, 2},
+		{"cancelled", Options{Mode: Extensive}, errors.Join(packages, context.Canceled), false, 2},
 		{"strict", Options{Mode: Extensive, StrictMode: true}, failure, false, 1},
 		{"success", Options{Mode: Extensive}, nil, true, 2},
 	} {

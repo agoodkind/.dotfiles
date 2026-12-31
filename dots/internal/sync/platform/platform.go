@@ -43,6 +43,19 @@ type Request struct {
 	SkipNetwork bool
 }
 
+// PackageErrors lists failed upgrades after all eligible packages ran.
+type PackageErrors []error
+
+// Error summarizes the number of failed upgrades.
+func (failures PackageErrors) Error() string {
+	return fmt.Sprintf("package maintenance completed with %d failed upgrades", len(failures))
+}
+
+// Unwrap returns the errors for individual packages.
+func (failures PackageErrors) Unwrap() []error {
+	return failures
+}
+
 // Installer applies platform-specific setup for a host.
 type Installer interface {
 	Name() string
