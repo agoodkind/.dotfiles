@@ -6,11 +6,11 @@
 
 #### Bad
 
-One `deploy.yml` workflow triggers on `schedule`, `workflow_dispatch`, and tag pushes, gating staging and production jobs with `if: ${{ github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/v') }}` and step-level `if:` checks.
+One `.github/workflows/deploy.yml` workflow triggers on `schedule`, `workflow_dispatch`, and tag pushes, gating staging and production jobs with `if: ${{ github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/v') }}` and step-level `if:` checks. A shared `.github/actions/build/action.yml` composite action gates macOS and Linux steps with `if: inputs.cgo == 'true'` and `if: runner.os == 'Linux'`.
 
 #### Good
 
-Separate `nightly-staging.yml` (`on: schedule`) and `tag-production.yml` (`on: push: tags: ['v*']`) workflows each call one shared reusable `_deploy.yml` workflow with explicit inputs and no `if:` branches.
+Separate `.github/workflows/nightly-staging.yml` (`on: schedule`) and `.github/workflows/tag-production.yml` (`on: push: tags: ['v*']`) workflows each call one shared reusable `_deploy.yml` workflow with explicit inputs and without `if:` branches. Separate `.github/actions/compile-go/action.yml` and `.github/actions/compile-cgo/action.yml` composite actions run unconditional steps for each build mode without `if:` checks.
 
 ### Inline shell blocks and custom wrapper scripts
 

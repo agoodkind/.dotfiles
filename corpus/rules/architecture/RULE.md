@@ -7,7 +7,7 @@ REQUIRED: Read {{.SkillFile "architecture" "references/examples.md"}} in full be
 
 Express desired state, triggers, targets, and composition in configuration files instead of imperative scripts or conditional branches.
 
-- Decompose branching workflows into separate workflow files with distinct triggers that call shared reusable workflows or composite actions. Avoid `if:` expressions and shell `||` branches that multiplex unrelated events in one workflow.
+- Do not write `if:` conditionals or shell `if` / `||` branches in `.yml` or `.yaml` files under `.github/` (including workflows, reusable workflows, and composite actions). Decompose distinct triggers, platforms, or modes into separate workflow files or separate composite actions instead.
 - Replace inline `run: |` shell blocks, custom wrapper scripts, and manual API calls with existing declarative actions (such as `octokit/request-action`, `actions/cache`, or shared repository actions) and native tool flags.
 - Use native `strategy.matrix` definitions instead of shell `for` loops or repeated per-module workflow callers.
 - Use native selectors such as build tags or test markers instead of hardcoded package or directory lists that drift as code changes.
