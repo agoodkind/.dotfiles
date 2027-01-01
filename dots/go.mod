@@ -14,7 +14,7 @@ require (
 	go.yaml.in/yaml/v4 v4.0.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/term v0.49.0
-	goodkind.io/gklog v0.5.1
+	goodkind.io/gklog v0.5.3
 	goodkind.io/go-makefile v0.1.2-0.20261231221324-2806b872b37b
 )
 
